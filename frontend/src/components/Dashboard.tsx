@@ -1,0 +1,324 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  AppNotification,
+  TaskCategory,
+  TaskPriority,
+  TrackerState,
+  TrackerTask,
+  UserProfile,
+  WaterUnit,
+} from '../types/tracker';
+import { playAlertChime, triggerDeviceNotification } from '../utils/notifications';
+import {
+  computeStreakSummary,
+  formatReadableDate,
+  formatWaterAmount,
+  getTodayKey,
+  loadTrackerState,
+  saveTrackerState,
+} from '../utils/trackerStorage';
+import AlfredDispatch from './AlfredDispatch';
+import MissionCalendar from './MissionCalendar';
+import NotificationTimer from './NotificationTimer';
+import StreakPanel from './StreakPanel';
+import TaskPanel from './TaskPanel';
+import WaterTracker from './WaterTracker';
+
+const NOTIF_KEY_PREFIX = 'dailytracker_notifs_v1_';
+
+function loadNotifications(email: string): AppNotification[] {
+  try {
+    const raw = localStorage.getItem(`${NOTIF_KEY_PREFIX}${email.trim().toLowerCase()}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+interface DashboardProps {
+  user: UserProfile;
+  onLogout: () => void;
+}
+
+export default function Dashboard({ user, onLogout }: DashboardProps) {
+  const todayKey = getTodayKey();
+  const [selectedDate, setSelectedDate] = useState(todayKey);
+  const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
+  const [state, setState] = useState<TrackerState>(() => loadTrackerState(user.email));
+  const [notifications, setNotifications] = useState<AppNotification[]>(() => loadNotifications(user.email));
+
+  useEffect(() => {
+    saveTrackerState(user.email, state);
+  }, [user.email, state]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        `${NOTIF_KEY_PREFIX}${user.email.trim().toLowerCase()}`,
+        JSON.stringify(notifications),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [user.email, notifications]);
+
+  const handleTriggerAlert = useCallback((title: string, message: string) => {
+    const nextItem: AppNotification = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      message,
+      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      read: false,
+    };
+    setNotifications((prev) => [nextItem, ...prev].slice(0, 8));
+    triggerDeviceNotification(title, message);
+    playAlertChime();
+  }, []);
+
+  function handleDismissNotification(id: string) {
+    setNotifications((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  function handleClearNotifications() {
+    setNotifications([]);
+  }
+
+  const streak = useMemo(() => computeStreakSummary(state, todayKey), [state, todayKey]);
+
+  const tasksForSelectedDate = useMemo(
+    () => state.tasks.filter((task) => task.date === selectedDate),
+    [state.tasks, selectedDate],
+  );
+
+  const todayTasks = useMemo(
+    () => state.tasks.filter((task) => task.date === todayKey),
+    [state.tasks, todayKey],
+  );
+
+  const todayCompleted = todayTasks.filter((t) => t.completed).length;
+  const todayPending = todayTasks.length - todayCompleted;
+  const selectedWaterMl = state.waterByDateMl[selectedDate] ?? 0;
+  const todayWaterMl = state.waterByDateMl[todayKey] ?? 0;
+
+  function handleCreateTask(input: {
+    title: string;
+    date: string;
+    priority: TaskPriority;
+    category: TaskCategory;
+  }) {
+    const newTask: TrackerTask = {
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title: input.title,
+      date: input.date,
+      priority: input.priority,
+      category: input.category,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    setState((prev) => ({
+      ...prev,
+      tasks: [newTask, ...prev.tasks],
+    }));
+    setSelectedDate(input.date);
+  }
+
+  function handleToggleTask(taskId: string) {
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((task) =>
+        task.id === taskId ? { ...task, completed: !task.completed } : task,
+      ),
+    }));
+  }
+
+  function handleDeleteTask(taskId: string) {
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.filter((task) => task.id !== taskId),
+    }));
+    if (highlightedTaskId === taskId) {
+      setHighlightedTaskId(null);
+    }
+  }
+
+  function handleToggleTodayConsidered(consider: boolean) {
+    setState((prev) => ({
+      ...prev,
+      streakConsiderByDate: {
+        ...prev.streakConsiderByDate,
+        [todayKey]: consider,
+      },
+    }));
+  }
+
+  function handleChangeWaterUnit(unit: WaterUnit) {
+    setState((prev) => ({
+      ...prev,
+      waterUnit: unit,
+    }));
+  }
+
+  function handleUpdateWaterGoalMl(goalMl: number) {
+    setState((prev) => ({
+      ...prev,
+      waterGoalMl: goalMl,
+    }));
+  }
+
+  function handleAdjustWaterMl(deltaMl: number) {
+    setState((prev) => {
+      const current = prev.waterByDateMl[selectedDate] ?? 0;
+      const next = Math.max(0, current + deltaMl);
+      return {
+        ...prev,
+        waterByDateMl: {
+          ...prev.waterByDateMl,
+          [selectedDate]: next,
+        },
+      };
+    });
+  }
+
+  function handleResetWaterForSelected() {
+    setState((prev) => ({
+      ...prev,
+      waterByDateMl: {
+        ...prev.waterByDateMl,
+        [selectedDate]: 0,
+      },
+    }));
+  }
+
+  return (
+    <section className="dashboard-shell">
+      <header className="dash-header">
+        <div className="dash-brand">
+          <h1>Welcome, {user.name}</h1>
+          <p>
+            {streak.rankTitle} · {formatReadableDate(todayKey)}
+          </p>
+        </div>
+
+        <div className="dash-header-actions">
+          <div className="header-stat-pill">
+            <span>Streak</span>
+            <strong>{streak.currentStreak}d</strong>
+          </div>
+          <div className="header-stat-pill">
+            <span>Tasks</span>
+            <strong>
+              {todayCompleted}/{todayTasks.length}
+            </strong>
+          </div>
+          <div className="header-stat-pill">
+            <span>Water</span>
+            <strong>{formatWaterAmount(todayWaterMl, state.waterUnit)}</strong>
+          </div>
+          {notifications.length > 0 ? (
+            <div className="header-stat-pill header-stat-alert">
+              <span>Alerts</span>
+              <strong>{notifications.length}</strong>
+            </div>
+          ) : null}
+          <button type="button" className="logout-btn" onClick={onLogout}>
+            Sign Out
+          </button>
+        </div>
+      </header>
+
+      {notifications.length > 0 ? (
+        <section className="notif-banner-stack" aria-live="polite" aria-label="Active notifications">
+          {notifications.map((item) => (
+            <div key={item.id} className="notif-banner">
+              <div className="notif-banner-copy">
+                <span className="notif-badge">Alert · {item.createdAt}</span>
+                <strong>{item.title}</strong>
+                <p>{item.message}</p>
+              </div>
+              <div className="notif-banner-actions">
+                <button
+                  type="button"
+                  className="notif-dismiss-btn"
+                  onClick={() => handleDismissNotification(item.id)}
+                >
+                  Dismiss
+                </button>
+                {notifications.length > 1 ? (
+                  <button
+                    type="button"
+                    className="notif-clear-btn"
+                    onClick={handleClearNotifications}
+                  >
+                    Clear All
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      <AlfredDispatch
+        userName={user.name}
+        streak={streak}
+        todayCompleted={todayCompleted}
+        todayPending={todayPending}
+        waterMl={todayWaterMl}
+        waterGoalMl={state.waterGoalMl}
+        waterUnit={state.waterUnit}
+        pendingTasksForSelected={tasksForSelectedDate.filter((t) => !t.completed)}
+        onOracleFocus={(taskId) => setHighlightedTaskId(taskId)}
+      />
+
+      <div className="dash-grid">
+        <div className="dash-col-main">
+          <TaskPanel
+            selectedDate={selectedDate}
+            tasksForDate={tasksForSelectedDate}
+            highlightedTaskId={highlightedTaskId}
+            onCreateTask={handleCreateTask}
+            onToggleTask={handleToggleTask}
+            onDeleteTask={handleDeleteTask}
+          />
+
+          <MissionCalendar
+            tasks={state.tasks}
+            selectedDate={selectedDate}
+            streakConsiderByDate={state.streakConsiderByDate}
+            onSelectDate={(dateKey) => {
+              setSelectedDate(dateKey);
+              setHighlightedTaskId(null);
+            }}
+          />
+        </div>
+
+        <aside className="dash-col-side">
+          <StreakPanel
+            streak={streak}
+            onToggleTodayConsidered={handleToggleTodayConsidered}
+          />
+
+          <WaterTracker
+            unit={state.waterUnit}
+            goalMl={state.waterGoalMl}
+            intakeMl={selectedWaterMl}
+            selectedDateLabel={selectedDate === todayKey ? 'Today' : formatReadableDate(selectedDate)}
+            onChangeUnit={handleChangeWaterUnit}
+            onUpdateGoalMl={handleUpdateWaterGoalMl}
+            onAdjustIntakeMl={handleAdjustWaterMl}
+            onResetToday={handleResetWaterForSelected}
+          />
+
+          <NotificationTimer
+            userEmail={user.email}
+            unreadCount={notifications.length}
+            onTriggerAlert={handleTriggerAlert}
+          />
+        </aside>
+      </div>
+    </section>
+  );
+}
