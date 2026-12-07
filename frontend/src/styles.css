@@ -16,6 +16,16 @@
   box-sizing: border-box;
 }
 
+input,
+select,
+button {
+  max-width: 100%;
+}
+
+input[type='date'] {
+  min-width: 0;
+}
+
 html,
 body,
 #root {
@@ -215,20 +225,25 @@ a {
     transform: translate3d(-28vw, 4px, 0) rotate(-10deg) scale(var(--crow-scale, 1));
     opacity: 0;
   }
+
   14% {
     opacity: 0.72;
   }
+
   38% {
     transform: translate3d(34vw, calc(var(--flight-arc, -10px) - 16px), 0) rotate(calc(var(--flight-tilt, 0deg) - 6deg)) scale(var(--crow-scale, 1));
     opacity: 0.95;
   }
+
   68% {
     transform: translate3d(78vw, calc(var(--flight-arc, -10px) + 10px), 0) rotate(calc(var(--flight-tilt, 0deg) + 5deg)) scale(var(--crow-scale, 1));
     opacity: 0.92;
   }
+
   88% {
     opacity: 0.75;
   }
+
   100% {
     transform: translate3d(132vw, calc(var(--flight-wobble, 0px) + 10px), 0) rotate(calc(var(--flight-tilt, 0deg) * -1)) scale(var(--crow-scale, 1));
     opacity: 0;
@@ -240,20 +255,25 @@ a {
     transform: translate3d(28vw, 4px, 0) rotate(10deg) scale(var(--crow-scale, 1));
     opacity: 0;
   }
+
   14% {
     opacity: 0.72;
   }
+
   38% {
     transform: translate3d(-34vw, calc(var(--flight-arc, -10px) - 16px), 0) rotate(calc(var(--flight-tilt, 0deg) - 6deg)) scale(var(--crow-scale, 1));
     opacity: 0.95;
   }
+
   68% {
     transform: translate3d(-78vw, calc(var(--flight-arc, -10px) + 10px), 0) rotate(calc(var(--flight-tilt, 0deg) + 5deg)) scale(var(--crow-scale, 1));
     opacity: 0.92;
   }
+
   88% {
     opacity: 0.75;
   }
+
   100% {
     transform: translate3d(-132vw, calc(var(--flight-wobble, 0px) + 10px), 0) rotate(calc(var(--flight-tilt, 0deg) * -1)) scale(var(--crow-scale, 1));
     opacity: 0;
@@ -677,12 +697,15 @@ a {
     opacity: 1;
     transform: scale(1.05);
   }
+
   12% {
     opacity: 1;
   }
+
   72% {
     opacity: 1;
   }
+
   100% {
     opacity: 0;
     transform: scale(1);
@@ -694,12 +717,15 @@ a {
     opacity: 0;
     transform: translateX(0) translateZ(340px) rotateY(0deg) scale(1.14);
   }
+
   14% {
     opacity: 1;
   }
+
   38% {
     transform: translateX(0) translateZ(110px) rotateY(0deg) scale(1.06);
   }
+
   100% {
     opacity: 0.12;
     transform: translateX(-40vw) translateZ(-160px) rotateY(42deg) scale(1.06);
@@ -711,12 +737,15 @@ a {
     opacity: 0;
     transform: translateX(0) translateZ(340px) rotateY(0deg) scale(1.14);
   }
+
   14% {
     opacity: 1;
   }
+
   38% {
     transform: translateX(0) translateZ(110px) rotateY(0deg) scale(1.06);
   }
+
   100% {
     opacity: 0.12;
     transform: translateX(40vw) translateZ(-160px) rotateY(-42deg) scale(1.06);
@@ -727,9 +756,11 @@ a {
   0% {
     opacity: 0;
   }
+
   28% {
     opacity: 0.96;
   }
+
   100% {
     opacity: 0;
   }
@@ -740,9 +771,11 @@ a {
     opacity: 0;
     transform: translateX(-50%) translateY(20px) translateZ(28px);
   }
+
   25% {
     opacity: 1;
   }
+
   100% {
     opacity: 0;
     transform: translateX(-50%) translateY(-8px) translateZ(28px);
@@ -754,6 +787,7 @@ a {
     opacity: 0;
     transform: translateY(14px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -997,6 +1031,10 @@ a {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.dash-card-head > div {
+  min-width: 0;
 }
 
 .dash-eyebrow {
@@ -1777,6 +1815,7 @@ a {
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(64px, 1fr);
   gap: 6px;
 }
 
@@ -2022,7 +2061,7 @@ a {
   color: var(--muted);
 }
 
-.timer-field > input {
+.timer-field>input {
   width: 100%;
   min-width: 0;
   height: 40px;
@@ -2035,7 +2074,7 @@ a {
   outline: none;
 }
 
-.timer-field > input:focus {
+.timer-field>input:focus {
   border-color: rgba(227, 200, 78, 0.65);
 }
 
@@ -2746,11 +2785,18 @@ a {
   }
 
   .dashboard-shell {
-    padding-bottom: 84px;
+    padding-bottom: 88px;
+  }
+}
+
+@media (max-width: 1140px) {
+  .task-create-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 960px) {
+
   .dash-row,
   .goals-grid,
   .squad-forms-row {
@@ -2761,6 +2807,10 @@ a {
     height: auto;
   }
 
+  .calendar-card {
+    grid-template-rows: auto;
+  }
+
   .alfred-body {
     grid-template-columns: 1fr;
   }
@@ -2768,7 +2818,7 @@ a {
 
 @media (max-width: 720px) {
   .dashboard-shell {
-    padding: 16px 14px 82px;
+    padding: 16px 14px 86px;
     gap: 16px;
   }
 
@@ -2778,15 +2828,15 @@ a {
     border-radius: 14px;
   }
 
-  .task-create-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .water-quick-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .cal-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .timer-presets {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -2800,7 +2850,7 @@ a {
   .login-panel {
     padding: 20px 18px;
     gap: 14px;
-    border-radius: 22px;
+    border-radius: 20px;
   }
 
   .login-name-row {
@@ -2818,16 +2868,29 @@ a {
   }
 
   .page-nav {
-    flex: 1 1 auto;
+    flex: 1 1 100%;
   }
 
   .page-nav-btn {
     flex: 1 1 50%;
-    padding: 0 0.6rem;
+    padding: 0 0.5rem;
+  }
+
+  .logout-btn {
+    width: 100%;
   }
 
   .dash-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .alfred-actions {
+    width: 100%;
+  }
+
+  .alfred-btn {
+    flex: 1 1 calc(50% - 5px);
+    text-align: center;
   }
 
   .task-create-controls,
@@ -2850,8 +2913,108 @@ a {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .cal-weekdays {
+    gap: 4px;
+    font-size: 0.62rem;
+  }
+
+  .cal-grid {
+    gap: 4px;
+    grid-auto-rows: minmax(50px, auto);
+  }
+
   .cal-cell {
-    min-height: 52px;
+    min-height: 50px;
     padding: 5px;
+    border-radius: 9px;
+  }
+
+  .cal-counts {
+    font-size: 0.58rem;
+  }
+
+  .side-nav-rail {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    grid-auto-flow: initial;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .side-rail-divider {
+    display: none;
+  }
+
+  .side-rail-btn {
+    width: 100%;
+    padding: 0 4px;
+    font-size: 0.72rem;
+  }
+}
+@media (max-width: 480px) {
+  .dashboard-shell {
+    padding: 12px 10px 84px;
+    gap: 12px;
+  }
+
+  .dash-header,
+  .dash-card {
+    padding: 14px;
+  }
+
+  .squad-inline-form {
+    flex-direction: column;
+  }
+
+  .squad-inline-form button {
+    width: 100%;
+  }
+
+  .goal-progress-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .goal-step-controls {
+    justify-content: space-between;
+  }
+
+  .timer-display-row {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+
+  .timer-clock {
+    font-size: 1.6rem;
+  }
+
+  .timer-main-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .approval-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .approve-btn {
+    width: 100%;
+  }
+
+  .notif-banner {
+    padding: 12px 14px;
+  }
+
+  .notif-banner-actions {
+    width: 100%;
+  }
+
+  .notif-dismiss-btn,
+  .notif-clear-btn {
+    flex: 1 1 auto;
   }
 }
