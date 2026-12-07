@@ -4,6 +4,18 @@ export type TaskCategory = 'Mission' | 'Training' | 'Work' | 'Personal';
 
 export type WaterUnit = 'ml' | 'L';
 
+export type GoalHorizon = 'short' | 'long';
+
+export interface TrackerGoal {
+  id: string;
+  title: string;
+  horizon: GoalHorizon;
+  targetDate?: string;
+  progress: number; // 0..100
+  completed: boolean;
+  createdAt: string;
+}
+
 export interface TrackerTask {
   id: string;
   title: string;
@@ -37,6 +49,7 @@ export interface TimerState {
 
 export interface TrackerState {
   tasks: TrackerTask[];
+  goals: TrackerGoal[];
   waterGoalMl: number;
   waterUnit: WaterUnit;
   waterByDateMl: Record<string, number>;

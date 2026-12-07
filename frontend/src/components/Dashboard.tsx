@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AppNotification,
+  GoalHorizon,
   TaskCategory,
   TaskPriority,
+  TrackerGoal,
   TrackerState,
   TrackerTask,
   UserProfile,
@@ -18,6 +20,7 @@ import {
   saveTrackerState,
 } from '../utils/trackerStorage';
 import AlfredDispatch from './AlfredDispatch';
+import GoalsPanel from './GoalsPanel';
 import MissionCalendar from './MissionCalendar';
 import NotificationTimer from './NotificationTimer';
 import StreakPanel from './StreakPanel';
@@ -192,6 +195,59 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
     }));
   }
 
+  function handleCreateGoal(input: { title: string; horizon: GoalHorizon; targetDate?: string }) {
+    const newGoal: TrackerGoal = {
+      id: `goal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title: input.title,
+      horizon: input.horizon,
+      targetDate: input.targetDate,
+      progress: 0,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      goals: [newGoal, ...prev.goals],
+    }));
+  }
+
+  function handleToggleGoal(goalId: string) {
+    setState((prev) => ({
+      ...prev,
+      goals: prev.goals.map((goal) => {
+        if (goal.id !== goalId) return goal;
+        const nextCompleted = !goal.completed;
+        return {
+          ...goal,
+          completed: nextCompleted,
+          progress: nextCompleted ? 100 : Math.min(goal.progress, 75),
+        };
+      }),
+    }));
+  }
+
+  function handleStepGoalProgress(goalId: string, delta: number) {
+    setState((prev) => ({
+      ...prev,
+      goals: prev.goals.map((goal) => {
+        if (goal.id !== goalId) return goal;
+        const nextProgress = Math.max(0, Math.min(100, goal.progress + delta));
+        return {
+          ...goal,
+          progress: nextProgress,
+          completed: nextProgress >= 100,
+        };
+      }),
+    }));
+  }
+
+  function handleDeleteGoal(goalId: string) {
+    setState((prev) => ({
+      ...prev,
+      goals: prev.goals.filter((goal) => goal.id !== goalId),
+    }));
+  }
+
   return (
     <section className="dashboard-shell">
       <header className="dash-header">
@@ -273,34 +329,34 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
         onOracleFocus={(taskId) => setHighlightedTaskId(taskId)}
       />
 
-      <div className="dash-grid">
-        <div className="dash-col-main">
-          <TaskPanel
-            selectedDate={selectedDate}
-            tasksForDate={tasksForSelectedDate}
-            highlightedTaskId={highlightedTaskId}
-            onCreateTask={handleCreateTask}
-            onToggleTask={handleToggleTask}
-            onDeleteTask={handleDeleteTask}
-          />
+      <div className="dash-row">
+        <TaskPanel
+          selectedDate={selectedDate}
+          tasksForDate={tasksForSelectedDate}
+          highlightedTaskId={highlightedTaskId}
+          onCreateTask={handleCreateTask}
+          onToggleTask={handleToggleTask}
+          onDeleteTask={handleDeleteTask}
+        />
 
-          <MissionCalendar
-            tasks={state.tasks}
-            selectedDate={selectedDate}
-            streakConsiderByDate={state.streakConsiderByDate}
-            onSelectDate={(dateKey) => {
-              setSelectedDate(dateKey);
-              setHighlightedTaskId(null);
-            }}
-          />
-        </div>
+        <StreakPanel
+          streak={streak}
+          onToggleTodayConsidered={handleToggleTodayConsidered}
+        />
+      </div>
 
-        <aside className="dash-col-side">
-          <StreakPanel
-            streak={streak}
-            onToggleTodayConsidered={handleToggleTodayConsidered}
-          />
+      <div className="dash-row dash-row-calendar">
+        <MissionCalendar
+          tasks={state.tasks}
+          selectedDate={selectedDate}
+          streakConsiderByDate={state.streakConsiderByDate}
+          onSelectDate={(dateKey) => {
+            setSelectedDate(dateKey);
+            setHighlightedTaskId(null);
+          }}
+        />
 
+        <div className="dash-stack">
           <WaterTracker
             unit={state.waterUnit}
             goalMl={state.waterGoalMl}
@@ -317,8 +373,16 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
             unreadCount={notifications.length}
             onTriggerAlert={handleTriggerAlert}
           />
-        </aside>
+        </div>
       </div>
+
+      <GoalsPanel
+        goals={state.goals}
+        onCreateGoal={handleCreateGoal}
+        onToggleGoal={handleToggleGoal}
+        onStepGoalProgress={handleStepGoalProgress}
+        onDeleteGoal={handleDeleteGoal}
+      />
     </section>
   );
 }

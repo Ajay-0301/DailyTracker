@@ -1,4 +1,4 @@
-import type { StreakSummary, TrackerState, TrackerTask, UserProfile } from '../types/tracker';
+import type { StreakSummary, TrackerGoal, TrackerState, TrackerTask, UserProfile } from '../types/tracker';
 
 const SESSION_KEY = 'dailytracker_session_v1';
 const DATA_KEY_PREFIX = 'dailytracker_data_v1_';
@@ -95,8 +95,30 @@ export function createInitialTrackerState(): TrackerState {
     },
   ];
 
+  const seedGoals: TrackerGoal[] = [
+    {
+      id: 'goal-short-1',
+      title: 'Maintain a 7-day task streak',
+      horizon: 'short',
+      targetDate: addDays(today, 7),
+      progress: 25,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'goal-long-1',
+      title: 'Complete quarterly personal mastery target',
+      horizon: 'long',
+      targetDate: addDays(today, 90),
+      progress: 25,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
   return {
     tasks: seedTasks,
+    goals: seedGoals,
     waterGoalMl: 2500,
     waterUnit: 'ml',
     waterByDateMl: {
@@ -115,6 +137,7 @@ export function loadTrackerState(email: string): TrackerState {
     const parsed = JSON.parse(raw) as Partial<TrackerState>;
     return {
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+      goals: Array.isArray(parsed.goals) ? parsed.goals : [],
       waterGoalMl: typeof parsed.waterGoalMl === 'number' && parsed.waterGoalMl > 0 ? parsed.waterGoalMl : 2500,
       waterUnit: parsed.waterUnit === 'L' ? 'L' : 'ml',
       waterByDateMl: parsed.waterByDateMl && typeof parsed.waterByDateMl === 'object' ? parsed.waterByDateMl : {},
