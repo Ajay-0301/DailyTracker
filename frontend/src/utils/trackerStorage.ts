@@ -159,12 +159,11 @@ export function saveTrackerState(email: string, state: TrackerState): void {
   }
 }
 
-const RANK_TIERS: Array<{ minDays: number; title: string }> = [
-  { minDays: 30, title: 'Batcomputer Prime' },
-  { minDays: 15, title: 'Dark Knight' },
-  { minDays: 8, title: 'Shadow Detective' },
-  { minDays: 4, title: 'Night Patroller' },
-  { minDays: 0, title: 'Gotham Watch' },
+export const STREAK_GOALS: Array<{ minDays: number; title: string }> = [
+  { minDays: 30, title: 'Premium' },
+  { minDays: 15, title: 'Platinum' },
+  { minDays: 7, title: 'Gold' },
+  { minDays: 0, title: 'Silver' },
 ];
 
 function getRankInfo(streakDays: number): {
@@ -172,10 +171,10 @@ function getRankInfo(streakDays: number): {
   nextRankTitle: string | null;
   daysToNextRank: number;
 } {
-  for (let i = 0; i < RANK_TIERS.length; i += 1) {
-    const tier = RANK_TIERS[i];
+  for (let i = 0; i < STREAK_GOALS.length; i += 1) {
+    const tier = STREAK_GOALS[i];
     if (streakDays >= tier.minDays) {
-      const nextTier = i > 0 ? RANK_TIERS[i - 1] : null;
+      const nextTier = i > 0 ? STREAK_GOALS[i - 1] : null;
       return {
         rankTitle: tier.title,
         nextRankTitle: nextTier ? nextTier.title : null,
@@ -183,7 +182,7 @@ function getRankInfo(streakDays: number): {
       };
     }
   }
-  return { rankTitle: 'Gotham Watch', nextRankTitle: 'Night Patroller', daysToNextRank: 4 };
+  return { rankTitle: 'Silver', nextRankTitle: 'Gold', daysToNextRank: 7 };
 }
 
 /**

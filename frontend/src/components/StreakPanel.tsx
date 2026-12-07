@@ -1,4 +1,5 @@
 import type { StreakSummary } from '../types/tracker';
+import { STREAK_GOALS } from '../utils/trackerStorage';
 
 interface StreakPanelProps {
   streak: StreakSummary;
@@ -36,7 +37,7 @@ export default function StreakPanel({ streak, onToggleTodayConsidered }: StreakP
 
         <div className="streak-meta">
           <div className="streak-rank-row">
-            <span className="meta-label">Rank</span>
+            <span className="meta-label">Streak Goal</span>
             <strong className="rank-value">{streak.rankTitle}</strong>
           </div>
           <div className="streak-rank-row">
@@ -48,9 +49,31 @@ export default function StreakPanel({ streak, onToggleTodayConsidered }: StreakP
               {streak.daysToNextRank}d to <span>{streak.nextRankTitle}</span>
             </p>
           ) : (
-            <p className="streak-next-rank">Top rank reached</p>
+            <p className="streak-next-rank">Premium tier reached</p>
           )}
         </div>
+      </div>
+
+      <div className="streak-tiers" aria-label="Streak goal tiers">
+        {[...STREAK_GOALS].reverse().map((tier) => {
+          const isUnlocked = streak.currentStreak >= tier.minDays;
+          const isCurrent = streak.rankTitle === tier.title;
+          return (
+            <div
+              key={tier.title}
+              className={[
+                'streak-tier-pill',
+                isUnlocked ? 'streak-tier-unlocked' : '',
+                isCurrent ? 'streak-tier-current' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              <strong>{tier.title}</strong>
+              <span>{tier.minDays}d+</span>
+            </div>
+          );
+        })}
       </div>
 
       <div className="streak-rule-box">
