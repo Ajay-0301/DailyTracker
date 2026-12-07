@@ -92,6 +92,14 @@ export interface FitnessPost {
   approvals: string[]; // member ids (excluding author) who approved this proof
 }
 
+export interface SquadChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
+}
+
 export interface FitnessGroup {
   id: string;
   code: string;
@@ -99,4 +107,5 @@ export interface FitnessGroup {
   createdAt: string;
   members: SquadMember[];
   posts: FitnessPost[];
+  messages: SquadChatMessage[];
 }

@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  goalsApi,
+  notificationsApi,
+  squadsApi,
+  streakApi,
+  tasksApi,
+  trackerApi,
+  waterApi,
+} from '../api/client';
 import type {
   AppNotification,
   GoalHorizon,
   TaskCategory,
   TaskPriority,
-  TrackerGoal,
+  TimerState,
   TrackerState,
-  TrackerTask,
   UserProfile,
   WaterUnit,
 } from '../types/tracker';
 import { playAlertChime, triggerDeviceNotification } from '../utils/notifications';
-import { computeOverallSquadStreak, loadFitnessGroups, normalizeMemberId } from '../utils/squadStorage';
+import { computeOverallSquadStreak, normalizeMemberId } from '../utils/squadStorage';
 import {
   computeStreakSummary,
+  createInitialTrackerState,
   formatReadableDate,
   formatWaterAmount,
   getTodayKey,
-  loadTrackerState,
-  saveTrackerState,
 } from '../utils/trackerStorage';
 import AlfredDispatch from './AlfredDispatch';
 import FitnessSquadPage from './FitnessSquadPage';
@@ -31,19 +38,6 @@ import WaterTracker from './WaterTracker';
 
 type DashboardPage = 'tracker' | 'squad';
 
-const NOTIF_KEY_PREFIX = 'dailytracker_notifs_v1_';
-
-function loadNotifications(email: string): AppNotification[] {
-  try {
-    const raw = localStorage.getItem(`${NOTIF_KEY_PREFIX}${email.trim().toLowerCase()}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 interface DashboardProps {
   user: UserProfile;
   onLogout: () => void;
@@ -54,53 +48,84 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
   const [activePage, setActivePage] = useState<DashboardPage>('tracker');
   const [selectedDate, setSelectedDate] = useState(todayKey);
   const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
-  const [state, setState] = useState<TrackerState>(() => loadTrackerState(user.email));
-  const [notifications, setNotifications] = useState<AppNotification[]>(() => loadNotifications(user.email));
-  const [squadStreak, setSquadStreak] = useState<number>(() => {
+  const [state, setState] = useState<TrackerState>(() => createInitialTrackerState());
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [timerState, setTimerState] = useState<TimerState | undefined>(undefined);
+  const [squadStreak, setSquadStreak] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    trackerApi
+      .bootstrap()
+      .then((res) => {
+        if (!active) return;
+        setState(res.trackerState);
+        setNotifications(res.notifications);
+        setTimerState(res.timer);
+        setSquadStreak(res.squadStreak);
+        setApiError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setApiError(err instanceof Error ? err.message : 'Failed to load data from server.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user.email]);
+
+  // Refresh squad streak & notifications periodically for cross-device updates
+  useEffect(() => {
     const memberId = normalizeMemberId(user.email);
-    const groups = loadFitnessGroups({ id: memberId, name: user.name });
-    return computeOverallSquadStreak(groups, memberId);
-  });
+    const id = window.setInterval(() => {
+      void squadsApi
+        .list()
+        .then((res) => setSquadStreak(computeOverallSquadStreak(res.groups, memberId)))
+        .catch(() => {});
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [user.email]);
 
   function switchPage(page: DashboardPage) {
     setActivePage(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  useEffect(() => {
-    saveTrackerState(user.email, state);
-  }, [user.email, state]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        `${NOTIF_KEY_PREFIX}${user.email.trim().toLowerCase()}`,
-        JSON.stringify(notifications),
-      );
-    } catch {
-      // Ignore storage errors
-    }
-  }, [user.email, notifications]);
-
   const handleTriggerAlert = useCallback((title: string, message: string) => {
-    const nextItem: AppNotification = {
-      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title,
-      message,
-      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      read: false,
-    };
-    setNotifications((prev) => [nextItem, ...prev].slice(0, 8));
     triggerDeviceNotification(title, message);
     playAlertChime();
+    void notificationsApi
+      .create(title, message)
+      .then((res) => {
+        setNotifications((prev) => [res.notification, ...prev].slice(0, 12));
+      })
+      .catch(() => {
+        const fallback: AppNotification = {
+          id: `notif-${Date.now()}`,
+          title,
+          message,
+          createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          read: false,
+        };
+        setNotifications((prev) => [fallback, ...prev].slice(0, 12));
+      });
   }, []);
 
   function handleDismissNotification(id: string) {
     setNotifications((prev) => prev.filter((item) => item.id !== id));
+    void notificationsApi.dismiss(id).catch(() => {});
   }
 
   function handleClearNotifications() {
     setNotifications([]);
+    void notificationsApi.clearAll().catch(() => {});
   }
 
   const streak = useMemo(() => computeStreakSummary(state, todayKey), [state, todayKey]);
@@ -120,39 +145,48 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
   const selectedWaterMl = state.waterByDateMl[selectedDate] ?? 0;
   const todayWaterMl = state.waterByDateMl[todayKey] ?? 0;
 
-  function handleCreateTask(input: {
+  async function handleCreateTask(input: {
     title: string;
     date: string;
     priority: TaskPriority;
     category: TaskCategory;
   }) {
-    const newTask: TrackerTask = {
-      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      title: input.title,
-      date: input.date,
-      priority: input.priority,
-      category: input.category,
-      completed: false,
-      createdAt: new Date().toISOString(),
-    };
+    try {
+      const { task } = await tasksApi.create(input);
+      setState((prev) => ({
+        ...prev,
+        tasks: [task, ...prev.tasks],
+      }));
+      setSelectedDate(input.date);
+      setApiError('');
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to create task.');
+    }
+  }
+
+  async function handleToggleTask(taskId: string) {
+    const target = state.tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const nextCompleted = !target.completed;
 
     setState((prev) => ({
       ...prev,
-      tasks: [newTask, ...prev.tasks],
+      tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, completed: nextCompleted } : t)),
     }));
-    setSelectedDate(input.date);
+
+    try {
+      await tasksApi.toggle(taskId, nextCompleted);
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, completed: target.completed } : t)),
+      }));
+      setApiError(err instanceof Error ? err.message : 'Failed to update task.');
+    }
   }
 
-  function handleToggleTask(taskId: string) {
-    setState((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((task) =>
-        task.id === taskId ? { ...task, completed: !task.completed } : task,
-      ),
-    }));
-  }
-
-  function handleDeleteTask(taskId: string) {
+  async function handleDeleteTask(taskId: string) {
+    const prevTasks = state.tasks;
     setState((prev) => ({
       ...prev,
       tasks: prev.tasks.filter((task) => task.id !== taskId),
@@ -160,107 +194,174 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
     if (highlightedTaskId === taskId) {
       setHighlightedTaskId(null);
     }
+
+    try {
+      await tasksApi.remove(taskId);
+    } catch (err) {
+      setState((prev) => ({ ...prev, tasks: prevTasks }));
+      setApiError(err instanceof Error ? err.message : 'Failed to delete task.');
+    }
   }
 
-  function handleToggleTodayConsidered(consider: boolean) {
+  async function handleToggleTodayConsidered(consider: boolean) {
+    const prevVal = state.streakConsiderByDate[todayKey];
     setState((prev) => ({
       ...prev,
-      streakConsiderByDate: {
-        ...prev.streakConsiderByDate,
-        [todayKey]: consider,
-      },
+      streakConsiderByDate: { ...prev.streakConsiderByDate, [todayKey]: consider },
     }));
-  }
 
-  function handleChangeWaterUnit(unit: WaterUnit) {
-    setState((prev) => ({
-      ...prev,
-      waterUnit: unit,
-    }));
-  }
-
-  function handleUpdateWaterGoalMl(goalMl: number) {
-    setState((prev) => ({
-      ...prev,
-      waterGoalMl: goalMl,
-    }));
-  }
-
-  function handleAdjustWaterMl(deltaMl: number) {
-    setState((prev) => {
-      const current = prev.waterByDateMl[selectedDate] ?? 0;
-      const next = Math.max(0, current + deltaMl);
-      return {
+    try {
+      await streakApi.setDecision(todayKey, consider);
+    } catch (err) {
+      setState((prev) => ({
         ...prev,
-        waterByDateMl: {
-          ...prev.waterByDateMl,
-          [selectedDate]: next,
-        },
-      };
-    });
+        streakConsiderByDate: { ...prev.streakConsiderByDate, [todayKey]: prevVal ?? true },
+      }));
+      setApiError(err instanceof Error ? err.message : 'Failed to save streak preference.');
+    }
   }
 
-  function handleResetWaterForSelected() {
+  async function handleChangeWaterUnit(unit: WaterUnit) {
+    const prevUnit = state.waterUnit;
+    setState((prev) => ({ ...prev, waterUnit: unit }));
+    try {
+      await waterApi.updateSettings({ unit });
+    } catch (err) {
+      setState((prev) => ({ ...prev, waterUnit: prevUnit }));
+      setApiError(err instanceof Error ? err.message : 'Failed to save water unit.');
+    }
+  }
+
+  async function handleUpdateWaterGoalMl(goalMl: number) {
+    const prevGoal = state.waterGoalMl;
+    setState((prev) => ({ ...prev, waterGoalMl: goalMl }));
+    try {
+      await waterApi.updateSettings({ goalMl });
+    } catch (err) {
+      setState((prev) => ({ ...prev, waterGoalMl: prevGoal }));
+      setApiError(err instanceof Error ? err.message : 'Failed to save water goal.');
+    }
+  }
+
+  async function handleAdjustWaterMl(deltaMl: number) {
+    const current = state.waterByDateMl[selectedDate] ?? 0;
+    const optimisticNext = Math.max(0, current + deltaMl);
     setState((prev) => ({
       ...prev,
-      waterByDateMl: {
-        ...prev.waterByDateMl,
-        [selectedDate]: 0,
-      },
+      waterByDateMl: { ...prev.waterByDateMl, [selectedDate]: optimisticNext },
     }));
+
+    try {
+      const res = await waterApi.logDate(selectedDate, { deltaMl });
+      setState((prev) => ({
+        ...prev,
+        waterByDateMl: { ...prev.waterByDateMl, [selectedDate]: res.intakeMl },
+      }));
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        waterByDateMl: { ...prev.waterByDateMl, [selectedDate]: current },
+      }));
+      setApiError(err instanceof Error ? err.message : 'Failed to update water log.');
+    }
   }
 
-  function handleCreateGoal(input: { title: string; horizon: GoalHorizon; targetDate?: string }) {
-    const newGoal: TrackerGoal = {
-      id: `goal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      title: input.title,
-      horizon: input.horizon,
-      targetDate: input.targetDate,
-      progress: 0,
-      completed: false,
-      createdAt: new Date().toISOString(),
-    };
+  async function handleResetWaterForSelected() {
+    const current = state.waterByDateMl[selectedDate] ?? 0;
     setState((prev) => ({
       ...prev,
-      goals: [newGoal, ...prev.goals],
+      waterByDateMl: { ...prev.waterByDateMl, [selectedDate]: 0 },
     }));
+
+    try {
+      await waterApi.logDate(selectedDate, { intakeMl: 0 });
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        waterByDateMl: { ...prev.waterByDateMl, [selectedDate]: current },
+      }));
+      setApiError(err instanceof Error ? err.message : 'Failed to reset water log.');
+    }
   }
 
-  function handleToggleGoal(goalId: string) {
+  async function handleCreateGoal(input: {
+    title: string;
+    horizon: GoalHorizon;
+    targetDate?: string;
+  }) {
+    try {
+      const { goal } = await goalsApi.create(input);
+      setState((prev) => ({
+        ...prev,
+        goals: [goal, ...prev.goals],
+      }));
+      setApiError('');
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to create goal.');
+    }
+  }
+
+  async function handleToggleGoal(goalId: string) {
+    const target = state.goals.find((g) => g.id === goalId);
+    if (!target) return;
+    const nextCompleted = !target.completed;
+    const nextProgress = nextCompleted ? 100 : Math.min(target.progress, 75);
+
     setState((prev) => ({
       ...prev,
-      goals: prev.goals.map((goal) => {
-        if (goal.id !== goalId) return goal;
-        const nextCompleted = !goal.completed;
-        return {
-          ...goal,
-          completed: nextCompleted,
-          progress: nextCompleted ? 100 : Math.min(goal.progress, 75),
-        };
-      }),
+      goals: prev.goals.map((g) =>
+        g.id === goalId ? { ...g, completed: nextCompleted, progress: nextProgress } : g,
+      ),
     }));
+
+    try {
+      await goalsApi.update(goalId, { completed: nextCompleted, progress: nextProgress });
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) => (g.id === goalId ? target : g)),
+      }));
+      setApiError(err instanceof Error ? err.message : 'Failed to update goal.');
+    }
   }
 
-  function handleStepGoalProgress(goalId: string, delta: number) {
+  async function handleStepGoalProgress(goalId: string, delta: number) {
+    const target = state.goals.find((g) => g.id === goalId);
+    if (!target) return;
+    const nextProgress = Math.max(0, Math.min(100, target.progress + delta));
+    const nextCompleted = nextProgress >= 100;
+
     setState((prev) => ({
       ...prev,
-      goals: prev.goals.map((goal) => {
-        if (goal.id !== goalId) return goal;
-        const nextProgress = Math.max(0, Math.min(100, goal.progress + delta));
-        return {
-          ...goal,
-          progress: nextProgress,
-          completed: nextProgress >= 100,
-        };
-      }),
+      goals: prev.goals.map((g) =>
+        g.id === goalId ? { ...g, progress: nextProgress, completed: nextCompleted } : g,
+      ),
     }));
+
+    try {
+      await goalsApi.update(goalId, { progress: nextProgress, completed: nextCompleted });
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) => (g.id === goalId ? target : g)),
+      }));
+      setApiError(err instanceof Error ? err.message : 'Failed to update goal.');
+    }
   }
 
-  function handleDeleteGoal(goalId: string) {
+  async function handleDeleteGoal(goalId: string) {
+    const prevGoals = state.goals;
     setState((prev) => ({
       ...prev,
       goals: prev.goals.filter((goal) => goal.id !== goalId),
     }));
+
+    try {
+      await goalsApi.remove(goalId);
+    } catch (err) {
+      setState((prev) => ({ ...prev, goals: prevGoals }));
+      setApiError(err instanceof Error ? err.message : 'Failed to delete goal.');
+    }
   }
 
   return (
@@ -330,6 +431,12 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
         </div>
       </header>
 
+      {apiError ? (
+        <div className="login-error" role="alert">
+          {apiError}
+        </div>
+      ) : null}
+
       {notifications.length > 0 ? (
         <section className="notif-banner-stack" aria-live="polite" aria-label="Active notifications">
           {notifications.map((item) => (
@@ -362,7 +469,11 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
         </section>
       ) : null}
 
-      {activePage === 'squad' ? (
+      {loading ? (
+        <article className="dash-card">
+          <p className="task-empty">Syncing your data with MongoDB...</p>
+        </article>
+      ) : activePage === 'squad' ? (
         <FitnessSquadPage
           user={user}
           onNotify={handleTriggerAlert}
@@ -422,7 +533,7 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
               />
 
               <NotificationTimer
-                userEmail={user.email}
+                initialTimer={timerState}
                 unreadCount={notifications.length}
                 onTriggerAlert={handleTriggerAlert}
               />

@@ -12,90 +12,8 @@ export interface SquadStreakSummary {
   daysToNextTier: number;
 }
 
-const SQUAD_STORAGE_KEY = 'dailytracker_squads_v1';
-
 export function normalizeMemberId(email: string): string {
   return email.trim().toLowerCase();
-}
-
-export function generateGroupCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let suffix = '';
-  for (let i = 0; i < 4; i += 1) {
-    suffix += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return `FIT-${suffix}`;
-}
-
-export function createSeedGroups(currentUser: SquadMember): FitnessGroup[] {
-  const today = getTodayKey();
-  const yesterday = addDays(today, -1);
-
-  return [
-    {
-      id: 'group-wayne-fit',
-      code: 'WAYNE-3',
-      name: 'Gotham Fitness Squad',
-      createdAt: new Date().toISOString(),
-      members: [
-        currentUser,
-        { id: 'dick.grayson@gotham.fit', name: 'Dick Grayson' },
-        { id: 'barbara.gordon@gotham.fit', name: 'Barbara Gordon' },
-      ],
-      posts: [
-        {
-          id: 'post-seed-1',
-          type: 'meal',
-          title: 'Grilled Chicken Bowl & Brown Rice',
-          details: '540 kcal · 46g protein · Post-morning cardio',
-          date: today,
-          createdAt: new Date().toISOString(),
-          authorId: 'dick.grayson@gotham.fit',
-          authorName: 'Dick Grayson',
-          approvals: ['barbara.gordon@gotham.fit'],
-        },
-        {
-          id: 'post-seed-2',
-          type: 'workout',
-          title: 'Upper Body Push + 20m Conditioning',
-          details: 'Bench 4x8, Overhead Press 3x10, Rope sprints',
-          date: yesterday,
-          createdAt: new Date(Date.now() - 86400000).toISOString(),
-          authorId: currentUser.id,
-          authorName: currentUser.name,
-          approvals: ['dick.grayson@gotham.fit', 'barbara.gordon@gotham.fit'],
-        },
-      ],
-    },
-  ];
-}
-
-export function loadFitnessGroups(currentUser: SquadMember): FitnessGroup[] {
-  try {
-    const raw = localStorage.getItem(SQUAD_STORAGE_KEY);
-    if (!raw) {
-      const seeded = createSeedGroups(currentUser);
-      saveFitnessGroups(seeded);
-      return seeded;
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      const seeded = createSeedGroups(currentUser);
-      saveFitnessGroups(seeded);
-      return seeded;
-    }
-    return parsed as FitnessGroup[];
-  } catch {
-    return createSeedGroups(currentUser);
-  }
-}
-
-export function saveFitnessGroups(groups: FitnessGroup[]): void {
-  try {
-    localStorage.setItem(SQUAD_STORAGE_KEY, JSON.stringify(groups));
-  } catch {
-    // Ignore storage quota errors
-  }
 }
 
 export function getRequiredApprovers(group: FitnessGroup, authorId: string): SquadMember[] {
@@ -187,7 +105,7 @@ export function computeOverallSquadStreak(groups: FitnessGroup[], memberId: stri
 
 /**
  * Compresses an uploaded image file to a lightweight JPEG DataURL
- * so gym/meal photo proofs fit cleanly in localStorage without lag.
+ * so gym/meal photo proofs transfer cleanly over JSON APIs.
  */
 export function compressProofImage(file: File, maxDimension = 720): Promise<string> {
   return new Promise((resolve, reject) => {

@@ -1,18 +1,21 @@
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import type { FitnessGroup, FitnessPost, FitnessPostType, SquadMember, UserProfile } from '../types/tracker';
+import { squadsApi } from '../api/client';
+import type {
+  FitnessGroup,
+  FitnessPostType,
+  SquadMember,
+  UserProfile,
+} from '../types/tracker';
 import {
   compressProofImage,
   computeMemberSquadStreak,
   computeOverallSquadStreak,
   computeSquadStreakSummary,
-  generateGroupCode,
   getRequiredApprovers,
   isPostVerified,
-  loadFitnessGroups,
   normalizeMemberId,
-  saveFitnessGroups,
 } from '../utils/squadStorage';
-import { formatReadableDate, getTodayKey, STREAK_GOALS } from '../utils/trackerStorage';
+import { formatReadableDate, STREAK_GOALS } from '../utils/trackerStorage';
 
 interface FitnessSquadPageProps {
   user: UserProfile;
@@ -32,17 +35,13 @@ export default function FitnessSquadPage({
     [user.email, user.name],
   );
 
-  const [groups, setGroups] = useState<FitnessGroup[]>(() => loadFitnessGroups(currentMember));
-  const [selectedGroupId, setSelectedGroupId] = useState<string>(() => {
-    const initial = loadFitnessGroups(currentMember);
-    return initial[0]?.id ?? '';
-  });
-  const [actingMemberId, setActingMemberId] = useState<string>(currentMember.id);
+  const [groups, setGroups] = useState<FitnessGroup[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
 
   // Create / Join group state
   const [newGroupName, setNewGroupName] = useState('');
   const [joinCode, setJoinCode] = useState('');
-  const [friendName, setFriendName] = useState('');
   const [groupNotice, setGroupNotice] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -53,34 +52,53 @@ export default function FitnessSquadPage({
   const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
   const [composerError, setComposerError] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [submittingPost, setSubmittingPost] = useState(false);
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
+
+  // Group chat state
+  const [chatInput, setChatInput] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const groupStripRef = useRef<HTMLDivElement>(null);
+  const chatListRef = useRef<HTMLDivElement>(null);
+
+  async function refreshSquads(showSpinner = false) {
+    if (showSpinner) setLoading(true);
+    try {
+      const res = await squadsApi.list();
+      setGroups(res.groups);
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Failed to load fitness squads.');
+    } finally {
+      if (showSpinner) setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    saveFitnessGroups(groups);
+    void refreshSquads(true);
+    const intervalId = window.setInterval(() => {
+      void refreshSquads(false);
+    }, 5000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
     if (onSquadStreakChange) {
       onSquadStreakChange(computeOverallSquadStreak(groups, currentMember.id));
     }
   }, [groups, currentMember.id, onSquadStreakChange]);
 
-  // Ensure current user belongs to at least the selected group if it's the demo group, or keep their groups
-  const myGroups = useMemo(
-    () => groups.filter((group) => group.members.some((m) => m.id === currentMember.id)),
-    [groups, currentMember.id],
-  );
-
   const activeGroup = useMemo(
-    () => myGroups.find((g) => g.id === selectedGroupId) ?? myGroups[0] ?? null,
-    [myGroups, selectedGroupId],
+    () => groups.find((g) => g.id === selectedGroupId) ?? groups[0] ?? null,
+    [groups, selectedGroupId],
   );
 
   useEffect(() => {
-    if (activeGroup && !activeGroup.members.some((m) => m.id === actingMemberId)) {
-      setActingMemberId(currentMember.id);
+    const el = chatListRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
     }
-  }, [activeGroup, actingMemberId, currentMember.id]);
+  }, [activeGroup?.messages.length, activeGroup?.id]);
 
   function scrollGroups(direction: 'left' | 'right') {
     const el = groupStripRef.current;
@@ -88,7 +106,14 @@ export default function FitnessSquadPage({
     el.scrollBy({ left: direction === 'left' ? -220 : 220, behavior: 'smooth' });
   }
 
-  function handleCreateGroup(event: FormEvent<HTMLFormElement>) {
+  function replaceGroup(updated: FitnessGroup) {
+    setGroups((prev) => {
+      const exists = prev.some((g) => g.id === updated.id);
+      return exists ? prev.map((g) => (g.id === updated.id ? updated : g)) : [updated, ...prev];
+    });
+  }
+
+  async function handleCreateGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = newGroupName.trim();
     if (!trimmed) {
@@ -96,69 +121,34 @@ export default function FitnessSquadPage({
       return;
     }
 
-    const code = generateGroupCode();
-    const newGroup: FitnessGroup = {
-      id: `group-${Date.now()}`,
-      code,
-      name: trimmed,
-      createdAt: new Date().toISOString(),
-      members: [currentMember],
-      posts: [],
-    };
-
-    setGroups((prev) => [newGroup, ...prev]);
-    setSelectedGroupId(newGroup.id);
-    setNewGroupName('');
-    setGroupNotice(`Created "${trimmed}" with code ${code}. Share it with friends!`);
+    try {
+      const { group } = await squadsApi.create(trimmed);
+      replaceGroup(group);
+      setSelectedGroupId(group.id);
+      setNewGroupName('');
+      setGroupNotice(`Created "${group.name}" · Code: ${group.code}`);
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Failed to create group.');
+    }
   }
 
-  function handleJoinGroup(event: FormEvent<HTMLFormElement>) {
+  async function handleJoinGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cleanedCode = joinCode.trim().toUpperCase();
     if (!cleanedCode) {
-      setGroupNotice('Enter a group code (e.g. WAYNE-3).');
+      setGroupNotice('Enter a group code.');
       return;
     }
 
-    const target = groups.find((g) => g.code.toUpperCase() === cleanedCode);
-    if (!target) {
-      setGroupNotice(`No squad found with code "${cleanedCode}".`);
-      return;
+    try {
+      const { group, alreadyMember } = await squadsApi.join(cleanedCode);
+      replaceGroup(group);
+      setSelectedGroupId(group.id);
+      setJoinCode('');
+      setGroupNotice(alreadyMember ? `Opened "${group.name}".` : `Joined "${group.name}".`);
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Failed to join squad.');
     }
-
-    const alreadyIn = target.members.some((m) => m.id === currentMember.id);
-    if (!alreadyIn) {
-      setGroups((prev) =>
-        prev.map((g) =>
-          g.id === target.id ? { ...g, members: [...g.members, currentMember] } : g,
-        ),
-      );
-    }
-
-    setSelectedGroupId(target.id);
-    setJoinCode('');
-    setGroupNotice(alreadyIn ? `Switched to "${target.name}".` : `Joined "${target.name}"!`);
-  }
-
-  function handleAddFriend(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!activeGroup) return;
-    const trimmed = friendName.trim();
-    if (!trimmed) return;
-
-    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '.');
-    const newMember: SquadMember = {
-      id: `${slug}.${Date.now().toString(36)}@squad.local`,
-      name: trimmed,
-    };
-
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.id === activeGroup.id ? { ...g, members: [...g.members, newMember] } : g,
-      ),
-    );
-    setFriendName('');
-    setGroupNotice(`${trimmed} added to ${activeGroup.name}.`);
   }
 
   async function handleCopyCode(code: string) {
@@ -167,7 +157,7 @@ export default function FitnessSquadPage({
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
     } catch {
-      setGroupNotice(`Group Code: ${code}`);
+      setGroupNotice(`Squad Code: ${code}`);
     }
   }
 
@@ -186,7 +176,7 @@ export default function FitnessSquadPage({
     }
   }
 
-  function handleCreatePost(event: FormEvent<HTMLFormElement>) {
+  async function handleCreatePost(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeGroup) return;
 
@@ -194,8 +184,8 @@ export default function FitnessSquadPage({
     if (!trimmedTitle) {
       setComposerError(
         postType === 'workout'
-          ? 'Describe your workout or gym session.'
-          : 'Describe the meal or food you ate.',
+          ? 'Enter your workout title.'
+          : 'Enter the meal or food you had.',
       );
       return;
     }
@@ -205,67 +195,58 @@ export default function FitnessSquadPage({
       return;
     }
 
-    const actingMember =
-      activeGroup.members.find((m) => m.id === actingMemberId) ?? currentMember;
-
-    const newPost: FitnessPost = {
-      id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      type: postType,
-      title: trimmedTitle,
-      details: postDetails.trim(),
-      date: getTodayKey(),
-      createdAt: new Date().toISOString(),
-      authorId: actingMember.id,
-      authorName: actingMember.name,
-      photoDataUrl: photoDataUrl || undefined,
-      approvals: [],
-    };
-
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.id === activeGroup.id ? { ...g, posts: [newPost, ...g.posts] } : g,
-      ),
-    );
-
-    setPostTitle('');
-    setPostDetails('');
-    setPhotoDataUrl('');
-    setComposerError('');
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+    setSubmittingPost(true);
+    try {
+      const { group } = await squadsApi.createPost(activeGroup.id, {
+        type: postType,
+        title: trimmedTitle,
+        details: postDetails.trim(),
+        photoDataUrl: photoDataUrl || undefined,
+      });
+      replaceGroup(group);
+      setPostTitle('');
+      setPostDetails('');
+      setPhotoDataUrl('');
+      setComposerError('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    } catch (err) {
+      setComposerError(err instanceof Error ? err.message : 'Failed to share post.');
+    } finally {
+      setSubmittingPost(false);
     }
   }
 
-  function handleApprovePost(postId: string) {
+  async function handleApprovePost(postId: string) {
     if (!activeGroup) return;
 
-    const targetPost = activeGroup.posts.find((p) => p.id === postId);
-    if (!targetPost || targetPost.authorId === actingMemberId) return;
+    try {
+      const { post, verified, group } = await squadsApi.approvePost(activeGroup.id, postId);
+      replaceGroup(group);
+      if (verified && onNotify) {
+        onNotify(
+          'Squad Proof Verified',
+          `${post.authorName}'s ${post.type} proof received full squad approval (+1 streak).`,
+        );
+      }
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Could not update approval.');
+    }
+  }
 
-    const alreadyApproved = targetPost.approvals.includes(actingMemberId);
-    const nextApprovals = alreadyApproved
-      ? targetPost.approvals.filter((id) => id !== actingMemberId)
-      : [...targetPost.approvals, actingMemberId];
+  async function handleSendChat(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeGroup) return;
+    const text = chatInput.trim();
+    if (!text) return;
 
-    const updatedPost: FitnessPost = { ...targetPost, approvals: nextApprovals };
-    const becameVerified = !isPostVerified(activeGroup, targetPost) && isPostVerified(activeGroup, updatedPost);
-
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.id === activeGroup.id
-          ? {
-              ...g,
-              posts: g.posts.map((p) => (p.id === postId ? updatedPost : p)),
-            }
-          : g,
-      ),
-    );
-
-    if (becameVerified && onNotify) {
-      onNotify(
-        'Squad Proof Verified',
-        `${updatedPost.authorName}'s ${updatedPost.type} proof received full squad approval (+1 streak)!`,
-      );
+    setChatInput('');
+    try {
+      const { group } = await squadsApi.sendMessage(activeGroup.id, text);
+      replaceGroup(group);
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Failed to send message.');
     }
   }
 
@@ -279,71 +260,78 @@ export default function FitnessSquadPage({
     });
   }, [activeGroup, feedFilter]);
 
-  const actingMember =
-    activeGroup?.members.find((m) => m.id === actingMemberId) ?? currentMember;
-
   const squadStreak = useMemo(
-    () => (activeGroup ? computeSquadStreakSummary(activeGroup, actingMember.id) : null),
-    [activeGroup, actingMember.id],
+    () => (activeGroup ? computeSquadStreakSummary(activeGroup, currentMember.id) : null),
+    [activeGroup, currentMember.id],
   );
 
   return (
     <section className="squad-shell">
-      {/* Group Selector + Horizontal Side Scroll */}
       <article className="dash-card squad-top-card">
         <div className="dash-card-head">
           <div>
-            <span className="dash-eyebrow">Fitness Journey · Squads</span>
-            <h2>Your Fitness Groups</h2>
+            <span className="dash-eyebrow">Fitness Groups</span>
+            <h2>Create or Join a Squad</h2>
           </div>
 
-          <div className="squad-scroll-controls">
-            <button
-              type="button"
-              className="side-scroll-btn"
-              onClick={() => scrollGroups('left')}
-              aria-label="Scroll groups left"
-            >
-              ‹
-            </button>
-            <button
-              type="button"
-              className="side-scroll-btn"
-              onClick={() => scrollGroups('right')}
-              aria-label="Scroll groups right"
-            >
-              ›
-            </button>
-          </div>
-        </div>
-
-        <div className="squad-strip" ref={groupStripRef}>
-          {myGroups.map((group) => {
-            const isSelected = activeGroup?.id === group.id;
-            return (
+          {groups.length > 0 ? (
+            <div className="squad-scroll-controls">
               <button
-                key={group.id}
                 type="button"
-                className={isSelected ? 'squad-chip squad-chip-active' : 'squad-chip'}
-                onClick={() => setSelectedGroupId(group.id)}
+                className="side-scroll-btn"
+                onClick={() => scrollGroups('left')}
+                aria-label="Scroll groups left"
               >
-                <strong>{group.name}</strong>
-                <span>
-                  {group.code} · {group.members.length} members
-                </span>
+                ‹
               </button>
-            );
-          })}
+              <button
+                type="button"
+                className="side-scroll-btn"
+                onClick={() => scrollGroups('right')}
+                aria-label="Scroll groups right"
+              >
+                ›
+              </button>
+            </div>
+          ) : null}
         </div>
+
+        {loading ? (
+          <p className="task-empty">Loading your fitness squads...</p>
+        ) : groups.length > 0 ? (
+          <div className="squad-strip" ref={groupStripRef}>
+            {groups.map((group) => {
+              const isSelected = activeGroup?.id === group.id;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  className={isSelected ? 'squad-chip squad-chip-active' : 'squad-chip'}
+                  onClick={() => setSelectedGroupId(group.id)}
+                >
+                  <strong>{group.name}</strong>
+                  <span>
+                    {group.code} · {group.members.length}{' '}
+                    {group.members.length === 1 ? 'member' : 'members'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="task-empty">
+            No fitness squads yet. Create a group below to generate a unique code, or join a friend&apos;s code.
+          </p>
+        )}
 
         <div className="squad-forms-row">
           <form className="squad-inline-form" onSubmit={handleCreateGroup}>
             <input
               type="text"
-              placeholder="New group name..."
+              placeholder="New squad name..."
               value={newGroupName}
               onChange={(event) => setNewGroupName(event.target.value)}
-              aria-label="New group name"
+              aria-label="New squad name"
             />
             <button type="submit">+ Create Group</button>
           </form>
@@ -351,7 +339,7 @@ export default function FitnessSquadPage({
           <form className="squad-inline-form" onSubmit={handleJoinGroup}>
             <input
               type="text"
-              placeholder="Enter unique ID code (e.g. WAYNE-3)"
+              placeholder="Enter friend's unique ID code..."
               value={joinCode}
               onChange={(event) => setJoinCode(event.target.value)}
               aria-label="Join group by code"
@@ -363,19 +351,23 @@ export default function FitnessSquadPage({
         </div>
 
         {groupNotice ? <p className="squad-notice">{groupNotice}</p> : null}
+
+        <p className="sync-note">
+          Connected to MongoDB API — squads, gym photo proofs, peer approvals, and group chat sync across devices.
+        </p>
       </article>
 
       {activeGroup ? (
         <div className="dash-row squad-main-row">
-          {/* Left: Share Meal / Workout + Feed */}
+          {/* Left Column: Post Proof + Squad Feed */}
           <div className="squad-feed-col">
             <article className="dash-card">
               <div className="dash-card-head">
                 <div>
-                  <span className="dash-eyebrow">Share Update · Proof Required for Streak</span>
-                  <h2>Post Meal or Workout</h2>
+                  <span className="dash-eyebrow">Share Update</span>
+                  <h2>Post Meal or Workout Proof</h2>
                 </div>
-                <span className="squad-acting-badge">Posting as: {actingMember.name}</span>
+                <span className="squad-acting-badge">{currentMember.name}</span>
               </div>
 
               <div className="post-type-toggle" role="tablist" aria-label="Post type">
@@ -410,9 +402,7 @@ export default function FitnessSquadPage({
                   type="text"
                   className="task-title-input"
                   placeholder={
-                    postType === 'workout'
-                      ? 'Workout title (e.g. Pull Day + 20m Treadmill)'
-                      : 'Meal title (e.g. High-protein Chicken Bowl)'
+                    postType === 'workout' ? 'Workout title...' : 'Meal or food title...'
                   }
                   value={postTitle}
                   onChange={(event) => {
@@ -426,7 +416,7 @@ export default function FitnessSquadPage({
                   className="task-title-input"
                   placeholder={
                     postType === 'workout'
-                      ? 'Sets, reps, duration, or gym notes...'
+                      ? 'Duration, reps, or notes...'
                       : 'Calories, protein, or ingredients...'
                   }
                   value={postDetails}
@@ -452,8 +442,8 @@ export default function FitnessSquadPage({
                     </span>
                   </label>
 
-                  <button type="submit" className="task-add-btn">
-                    Share to Squad
+                  <button type="submit" className="task-add-btn" disabled={submittingPost}>
+                    {submittingPost ? 'Sharing...' : 'Share to Squad'}
                   </button>
                 </div>
 
@@ -484,7 +474,7 @@ export default function FitnessSquadPage({
             <article className="dash-card">
               <div className="dash-card-head">
                 <div>
-                  <span className="dash-eyebrow">{activeGroup.name} · Group Feed</span>
+                  <span className="dash-eyebrow">{activeGroup.name}</span>
                   <h2>Squad Proofs &amp; Meals</h2>
                 </div>
 
@@ -512,7 +502,7 @@ export default function FitnessSquadPage({
 
               <div className="squad-feed-list">
                 {visiblePosts.length === 0 ? (
-                  <p className="task-empty">No squad updates in this filter yet.</p>
+                  <p className="task-empty">No meals or workout proofs posted yet.</p>
                 ) : (
                   visiblePosts.map((post) => {
                     const requiredApprovers = getRequiredApprovers(activeGroup, post.authorId);
@@ -520,8 +510,8 @@ export default function FitnessSquadPage({
                     const approvedCount = requiredApprovers.filter((m) =>
                       post.approvals.includes(m.id),
                     ).length;
-                    const isSelf = post.authorId === actingMemberId;
-                    const actorApproved = post.approvals.includes(actingMemberId);
+                    const isSelf = post.authorId === currentMember.id;
+                    const actorApproved = post.approvals.includes(currentMember.id);
 
                     return (
                       <div
@@ -534,12 +524,16 @@ export default function FitnessSquadPage({
                             <span> · {formatReadableDate(post.date)}</span>
                           </div>
                           <div className="squad-post-badges">
-                            <span className={post.type === 'workout' ? 'type-pill type-workout' : 'type-pill type-meal'}>
+                            <span
+                              className={
+                                post.type === 'workout' ? 'type-pill type-workout' : 'type-pill type-meal'
+                              }
+                            >
                               {post.type === 'workout' ? 'Workout' : 'Meal'}
                             </span>
                             <span className={verified ? 'verify-pill verify-done' : 'verify-pill verify-wait'}>
                               {requiredApprovers.length === 0
-                                ? 'Needs Peers'
+                                ? 'Needs Members'
                                 : verified
                                   ? 'Verified · +1 Streak'
                                   : `Pending (${approvedCount}/${requiredApprovers.length})`}
@@ -551,14 +545,18 @@ export default function FitnessSquadPage({
                         {post.details ? <p className="squad-post-details">{post.details}</p> : null}
 
                         {post.photoDataUrl ? (
-                          <img src={post.photoDataUrl} alt={`${post.authorName} proof`} className="squad-post-photo" />
+                          <img
+                            src={post.photoDataUrl}
+                            alt={`${post.authorName} proof`}
+                            className="squad-post-photo"
+                          />
                         ) : null}
 
                         <div className="approval-bar">
                           <div className="approval-chips">
                             {requiredApprovers.length === 0 ? (
                               <span className="approval-wait-note">
-                                Add at least 1 friend to enable peer approvals.
+                                Share code {activeGroup.code} so members can join and approve proofs.
                               </span>
                             ) : (
                               requiredApprovers.map((peer) => {
@@ -584,7 +582,7 @@ export default function FitnessSquadPage({
                               {actorApproved ? 'Approved ✓ (Undo)' : 'Approve Proof'}
                             </button>
                           ) : isSelf && !verified && requiredApprovers.length > 0 ? (
-                            <span className="self-note">Waiting on other members</span>
+                            <span className="self-note">Waiting on squad approvals</span>
                           ) : null}
                         </div>
                       </div>
@@ -595,23 +593,22 @@ export default function FitnessSquadPage({
             </article>
           </div>
 
-          {/* Right: Dedicated Fitness Daily Streak + Squad Roster */}
+          {/* Right Column: Fitness Daily Streak + Group Chat + Squad Members */}
           <aside className="dash-stack">
             {squadStreak ? (
               <article className="dash-card streak-card">
                 <div className="dash-card-head">
                   <div>
-                    <span className="dash-eyebrow">Fitness Consistency · {actingMember.name}</span>
+                    <span className="dash-eyebrow">Fitness Consistency</span>
                     <h2>Fitness Daily Streak</h2>
                   </div>
                   <span
-                    className={`streak-pill ${
-                      squadStreak.todayVerified
-                        ? 'streak-pill-active'
-                        : squadStreak.todayPending
-                          ? 'streak-pill-pending'
-                          : 'streak-pill-muted'
-                    }`}
+                    className={`streak-pill ${squadStreak.todayVerified
+                      ? 'streak-pill-active'
+                      : squadStreak.todayPending
+                        ? 'streak-pill-pending'
+                        : 'streak-pill-muted'
+                      }`}
                   >
                     {squadStreak.todayVerified
                       ? 'Verified (+1)'
@@ -671,27 +668,61 @@ export default function FitnessSquadPage({
                     );
                   })}
                 </div>
-
-                <div className="streak-rule-box">
-                  <div className="streak-rule-line">
-                    <span className={squadStreak.todayVerified ? 'rule-check rule-check-done' : 'rule-check'}>
-                      {squadStreak.todayVerified ? '✓' : '•'}
-                    </span>
-                    <span>
-                      Separate from Daily Tasks · requires{' '}
-                      <strong>{Math.max(1, activeGroup.members.length - 1)}</strong> peer approval
-                      {activeGroup.members.length - 1 === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                </div>
               </article>
             ) : null}
 
+            {/* Group Chat Card */}
+            <article className="dash-card chat-card">
+              <div className="dash-card-head">
+                <div>
+                  <span className="dash-eyebrow">Group Chat</span>
+                  <h2>{activeGroup.name} Chat</h2>
+                </div>
+                <span className="counter-pill counter-pending">
+                  {activeGroup.messages.length} msgs
+                </span>
+              </div>
+
+              <div className="chat-messages" ref={chatListRef}>
+                {activeGroup.messages.length === 0 ? (
+                  <p className="chat-empty">No messages yet. Say hello to your squad.</p>
+                ) : (
+                  activeGroup.messages.map((msg) => {
+                    const isMine = msg.senderId === currentMember.id;
+                    return (
+                      <div
+                        key={msg.id}
+                        className={isMine ? 'chat-bubble chat-bubble-mine' : 'chat-bubble'}
+                      >
+                        <div className="chat-bubble-meta">
+                          <strong>{isMine ? 'You' : msg.senderName}</strong>
+                          <span>{msg.createdAt}</span>
+                        </div>
+                        <p>{msg.text}</p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <form className="chat-form" onSubmit={handleSendChat}>
+                <input
+                  type="text"
+                  placeholder="Message your squad..."
+                  value={chatInput}
+                  onChange={(event) => setChatInput(event.target.value)}
+                  aria-label="Group chat message"
+                />
+                <button type="submit">Send</button>
+              </form>
+            </article>
+
+            {/* Squad Members & Invite Code */}
             <article className="dash-card">
               <div className="dash-card-head">
                 <div>
-                  <span className="dash-eyebrow">Unique Squad Code</span>
-                  <h2>{activeGroup.name}</h2>
+                  <span className="dash-eyebrow">Invite Code</span>
+                  <h2>Squad Members</h2>
                 </div>
                 <button
                   type="button"
@@ -703,51 +734,32 @@ export default function FitnessSquadPage({
               </div>
 
               <p className="squad-rule-summary">
-                Upload workout or meal proof. All{' '}
-                <strong>{Math.max(0, activeGroup.members.length - 1)}</strong> other members must
-                approve it to count your fitness streak.
+                Share code <strong>{activeGroup.code}</strong> with friends. When someone posts
+                proof, all <strong>{Math.max(1, activeGroup.members.length - 1)}</strong> other
+                members must approve it to add to their fitness streak.
               </p>
 
               <div className="roster-list">
                 {activeGroup.members.map((member) => {
                   const memberStreak = computeMemberSquadStreak(activeGroup, member.id);
-                  const isActing = member.id === actingMemberId;
+                  const isMe = member.id === currentMember.id;
                   return (
                     <div
                       key={member.id}
-                      className={isActing ? 'roster-item roster-item-active' : 'roster-item'}
+                      className={isMe ? 'roster-item roster-item-active' : 'roster-item'}
                     >
                       <div className="roster-info">
                         <strong>
                           {member.name}
-                          {member.id === currentMember.id ? ' (You)' : ''}
+                          {isMe ? ' (You)' : ''}
                         </strong>
                         <span>{memberStreak}d verified streak</span>
                       </div>
-
-                      <button
-                        type="button"
-                        className={isActing ? 'roster-switch-btn roster-switch-active' : 'roster-switch-btn'}
-                        onClick={() => setActingMemberId(member.id)}
-                        title="Switch active member view to post or approve as this friend"
-                      >
-                        {isActing ? 'Active' : 'View As'}
-                      </button>
+                      <span className="roster-role-tag">{isMe ? 'You' : 'Member'}</span>
                     </div>
                   );
                 })}
               </div>
-
-              <form className="squad-inline-form" onSubmit={handleAddFriend}>
-                <input
-                  type="text"
-                  placeholder="Add friend name to squad..."
-                  value={friendName}
-                  onChange={(event) => setFriendName(event.target.value)}
-                  aria-label="Add friend name"
-                />
-                <button type="submit">+ Add</button>
-              </form>
             </article>
           </aside>
         </div>

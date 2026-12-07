@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from 'react';
+import { notificationsApi } from '../api/client';
 import type { TimerState } from '../types/tracker';
 import {
   type DevicePermissionState,
@@ -7,43 +8,33 @@ import {
 } from '../utils/notifications';
 
 interface NotificationTimerProps {
-  userEmail: string;
+  initialTimer?: TimerState;
   unreadCount: number;
   onTriggerAlert: (title: string, message: string) => void;
 }
 
-const TIMER_STORAGE_PREFIX = 'dailytracker_timer_v1_';
 const PRESET_MINUTES = [15, 25, 45, 60];
 
-function loadTimer(email: string): TimerState {
-  try {
-    const raw = localStorage.getItem(`${TIMER_STORAGE_PREFIX}${email.trim().toLowerCase()}`);
-    if (raw) {
-      const parsed = JSON.parse(raw) as TimerState;
-      if (parsed && typeof parsed.durationMinutes === 'number') {
-        if (parsed.running && parsed.endTimeMs) {
-          const left = Math.max(0, parsed.endTimeMs - Date.now());
-          return {
-            ...parsed,
-            remainingMs: left,
-            running: left > 0,
-            endTimeMs: left > 0 ? parsed.endTimeMs : null,
-          };
-        }
-        return parsed;
-      }
-    }
-  } catch {
-    // Ignore storage errors
+function normalizeInitialTimer(input?: TimerState): TimerState {
+  if (!input) {
+    return {
+      label: '',
+      durationMinutes: 25,
+      endTimeMs: null,
+      remainingMs: 25 * 60 * 1000,
+      running: false,
+    };
   }
-
-  return {
-    label: 'Complete daily task',
-    durationMinutes: 25,
-    endTimeMs: null,
-    remainingMs: 25 * 60 * 1000,
-    running: false,
-  };
+  if (input.running && input.endTimeMs) {
+    const left = Math.max(0, input.endTimeMs - Date.now());
+    return {
+      ...input,
+      remainingMs: left,
+      running: left > 0,
+      endTimeMs: left > 0 ? input.endTimeMs : null,
+    };
+  }
+  return input;
 }
 
 function formatClock(ms: number): string {
@@ -54,24 +45,24 @@ function formatClock(ms: number): string {
 }
 
 export default function NotificationTimer({
-  userEmail,
+  initialTimer,
   unreadCount,
   onTriggerAlert,
 }: NotificationTimerProps) {
-  const [timer, setTimer] = useState<TimerState>(() => loadTimer(userEmail));
+  const [timer, setTimer] = useState<TimerState>(() => normalizeInitialTimer(initialTimer));
   const [customMinutes, setCustomMinutes] = useState(() => String(timer.durationMinutes));
   const [permission, setPermission] = useState<DevicePermissionState>(() => getNotificationPermission());
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        `${TIMER_STORAGE_PREFIX}${userEmail.trim().toLowerCase()}`,
-        JSON.stringify(timer),
-      );
-    } catch {
-      // Ignore storage errors
-    }
-  }, [userEmail, timer]);
+    if (!initialTimer) return;
+    const normalized = normalizeInitialTimer(initialTimer);
+    setTimer(normalized);
+    setCustomMinutes(String(normalized.durationMinutes));
+  }, [initialTimer]);
+
+  function persistTimer(next: TimerState) {
+    void notificationsApi.saveTimer(next).catch(() => {});
+  }
 
   useEffect(() => {
     if (!timer.running || !timer.endTimeMs) return;
@@ -80,15 +71,17 @@ export default function NotificationTimer({
       const left = Math.max(0, (timer.endTimeMs ?? 0) - Date.now());
       if (left <= 0) {
         window.clearInterval(intervalId);
-        setTimer((prev) => ({
-          ...prev,
+        const resetTimer: TimerState = {
+          ...timer,
           running: false,
           endTimeMs: null,
-          remainingMs: prev.durationMinutes * 60 * 1000,
-        }));
+          remainingMs: timer.durationMinutes * 60 * 1000,
+        };
+        setTimer(resetTimer);
+        persistTimer(resetTimer);
         onTriggerAlert(
-          'Batcomputer Reminder',
-          timer.label.trim() || 'Time to check your mission or hydration goal!',
+          'Reminder Alert',
+          timer.label.trim() || 'Time to check your tasks or hydration goal.',
         );
       } else {
         setTimer((prev) => ({ ...prev, remainingMs: left }));
@@ -96,7 +89,7 @@ export default function NotificationTimer({
     }, 500);
 
     return () => window.clearInterval(intervalId);
-  }, [timer.running, timer.endTimeMs, timer.label, onTriggerAlert]);
+  }, [timer.running, timer.endTimeMs, timer.label, timer.durationMinutes, onTriggerAlert]);
 
   async function handleEnableDeviceAlerts() {
     const result = await requestDeviceNotificationPermission();
@@ -106,12 +99,14 @@ export default function NotificationTimer({
   async function handleStartPause() {
     if (timer.running) {
       const left = timer.endTimeMs ? Math.max(0, timer.endTimeMs - Date.now()) : timer.remainingMs;
-      setTimer((prev) => ({
-        ...prev,
+      const next: TimerState = {
+        ...timer,
         running: false,
         endTimeMs: null,
         remainingMs: left,
-      }));
+      };
+      setTimer(next);
+      persistTimer(next);
       return;
     }
 
@@ -121,32 +116,38 @@ export default function NotificationTimer({
     }
 
     const baseMs = timer.remainingMs > 0 ? timer.remainingMs : timer.durationMinutes * 60 * 1000;
-    setTimer((prev) => ({
-      ...prev,
+    const next: TimerState = {
+      ...timer,
       running: true,
       remainingMs: baseMs,
       endTimeMs: Date.now() + baseMs,
-    }));
+    };
+    setTimer(next);
+    persistTimer(next);
   }
 
   function handleReset() {
-    setTimer((prev) => ({
-      ...prev,
+    const next: TimerState = {
+      ...timer,
       running: false,
       endTimeMs: null,
-      remainingMs: prev.durationMinutes * 60 * 1000,
-    }));
+      remainingMs: timer.durationMinutes * 60 * 1000,
+    };
+    setTimer(next);
+    persistTimer(next);
   }
 
   function handleSelectPreset(minutes: number) {
     setCustomMinutes(String(minutes));
-    setTimer((prev) => ({
-      ...prev,
+    const next: TimerState = {
+      ...timer,
       durationMinutes: minutes,
       running: false,
       endTimeMs: null,
       remainingMs: minutes * 60 * 1000,
-    }));
+    };
+    setTimer(next);
+    persistTimer(next);
   }
 
   function handleSetCustomMinutes(event: FormEvent<HTMLFormElement>) {
@@ -161,7 +162,7 @@ export default function NotificationTimer({
     <article className="dash-card timer-card">
       <div className="dash-card-head">
         <div>
-          <span className="dash-eyebrow">Alerts & Focus</span>
+          <span className="dash-eyebrow">Alerts &amp; Focus</span>
           <h2>Reminder Timer</h2>
         </div>
 
@@ -217,7 +218,11 @@ export default function NotificationTimer({
             type="text"
             placeholder="Drink water / Complete task"
             value={timer.label}
-            onChange={(event) => setTimer((prev) => ({ ...prev, label: event.target.value }))}
+            onChange={(event) => {
+              const next = { ...timer, label: event.target.value };
+              setTimer(next);
+            }}
+            onBlur={() => persistTimer(timer)}
           />
         </label>
 
@@ -242,7 +247,7 @@ export default function NotificationTimer({
         className="timer-test-btn"
         onClick={() =>
           onTriggerAlert(
-            'Batcomputer Alert',
+            'Reminder Alert',
             timer.label.trim() || 'Stay sharp — check your tasks and hydration.',
           )
         }

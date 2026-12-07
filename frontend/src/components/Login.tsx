@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react';
+import { authApi, setAuthToken } from '../api/client';
 import { LOGIN_BG_IMAGE_SRC } from '../constants';
 import type { UserProfile } from '../types/tracker';
 
@@ -8,14 +9,8 @@ interface LoginProps {
   onLogin: (user: UserProfile) => void;
 }
 
-const MOCK_GOOGLE_ACCOUNTS = [
-  'wayne.enterprises@gmail.com',
-  'brucewayne.batman@gmail.com',
-  'gotham.guardian@gmail.com',
-];
-
 function formatNameFromEmail(email: string): string {
-  const local = email.split('@')[0] ?? 'Agent';
+  const local = email.split('@')[0] ?? 'User';
   return local
     .split(/[._-]+/)
     .filter(Boolean)
@@ -29,9 +24,8 @@ export default function Login({ onLogin }: LoginProps) {
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [googleEmail, setGoogleEmail] = useState('');
-  const [showGoogleAccounts, setShowGoogleAccounts] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const isSignUp = mode === 'signup';
 
@@ -44,29 +38,22 @@ export default function Login({ onLogin }: LoginProps) {
     ].join(', '),
   };
 
-  function handleGooglePick(selectedEmail: string) {
-    setGoogleEmail(selectedEmail);
-    setEmail(selectedEmail);
-    setShowGoogleAccounts(false);
-    setErrorMessage('');
-  }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedEmail = email.trim();
 
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMessage('Enter a valid email address or select a Gmail account.');
+      setErrorMessage('Enter a valid email address.');
       return;
     }
 
-    if (!googleEmail && password.trim().length < 4) {
-      setErrorMessage('Enter a password (at least 4 characters) or use Google sign-in.');
+    if (password.trim().length < 4) {
+      setErrorMessage('Enter a password (at least 4 characters).');
       return;
     }
 
     if (isSignUp && !firstName.trim()) {
-      setErrorMessage('Enter your first name to create your Gotham profile.');
+      setErrorMessage('Enter your first name to create your account.');
       return;
     }
 
@@ -76,7 +63,19 @@ export default function Login({ onLogin }: LoginProps) {
         : formatNameFromEmail(trimmedEmail);
 
     setErrorMessage('');
-    onLogin({ name: fullName, email: trimmedEmail });
+    setSubmitting(true);
+    try {
+      const response = isSignUp
+        ? await authApi.signup({ name: fullName, email: trimmedEmail, password })
+        : await authApi.login({ email: trimmedEmail, password });
+
+      setAuthToken(response.token);
+      onLogin(response.user);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -115,44 +114,11 @@ export default function Login({ onLogin }: LoginProps) {
         </div>
 
         <form className="login-form" onSubmit={handleSubmit}>
-          <div className="google-section">
-            <button
-              type="button"
-              className="google-btn-front"
-              onClick={() => setShowGoogleAccounts((prev) => !prev)}
-            >
-              Continue with Google
-            </button>
-
-            {showGoogleAccounts ? (
-              <div className="google-account-list" role="listbox" aria-label="Choose Google account">
-                {MOCK_GOOGLE_ACCOUNTS.map((account) => (
-                  <button
-                    key={account}
-                    type="button"
-                    className="google-account-item"
-                    onClick={() => handleGooglePick(account)}
-                  >
-                    {account}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            {googleEmail ? <div className="google-picked">Google: {googleEmail}</div> : null}
-          </div>
-
-          <div className="or-divider" aria-hidden="true">
-            <span />
-            <strong>or</strong>
-            <span />
-          </div>
-
           <label>
             <span>Email Address</span>
             <input
               type="email"
-              placeholder="wayne.enterprises@gmail.com"
+              placeholder="name@example.com"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
             />
@@ -164,7 +130,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <span>First Name</span>
                 <input
                   type="text"
-                  placeholder="Bruce"
+                  placeholder="First name"
                   value={firstName}
                   onChange={(event) => setFirstName(event.target.value)}
                 />
@@ -174,7 +140,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <span>Last Name</span>
                 <input
                   type="text"
-                  placeholder="Wayne"
+                  placeholder="Last name"
                   value={lastName}
                   onChange={(event) => setLastName(event.target.value)}
                 />
@@ -198,7 +164,9 @@ export default function Login({ onLogin }: LoginProps) {
             </div>
           ) : null}
 
-          <button type="submit">{isSignUp ? 'Sign up' : 'Log in'}</button>
+          <button type="submit" disabled={submitting}>
+            {submitting ? 'Please wait...' : isSignUp ? 'Sign up' : 'Log in'}
+          </button>
         </form>
 
         <div className="login-footer">
