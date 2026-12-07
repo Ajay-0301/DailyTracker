@@ -71,3 +71,32 @@ export interface StreakSummary {
   nextRankTitle: string | null;
   daysToNextRank: number;
 }
+
+export type FitnessPostType = 'workout' | 'meal';
+
+export interface SquadMember {
+  id: string; // normalized lowercase email or member id
+  name: string;
+}
+
+export interface FitnessPost {
+  id: string;
+  type: FitnessPostType;
+  title: string;
+  details: string;
+  date: string; // YYYY-MM-DD
+  createdAt: string;
+  authorId: string;
+  authorName: string;
+  photoDataUrl?: string;
+  approvals: string[]; // member ids (excluding author) who approved this proof
+}
+
+export interface FitnessGroup {
+  id: string;
+  code: string;
+  name: string;
+  createdAt: string;
+  members: SquadMember[];
+  posts: FitnessPost[];
+}

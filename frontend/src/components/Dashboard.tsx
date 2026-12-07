@@ -11,6 +11,7 @@ import type {
   WaterUnit,
 } from '../types/tracker';
 import { playAlertChime, triggerDeviceNotification } from '../utils/notifications';
+import { computeOverallSquadStreak, loadFitnessGroups, normalizeMemberId } from '../utils/squadStorage';
 import {
   computeStreakSummary,
   formatReadableDate,
@@ -20,12 +21,15 @@ import {
   saveTrackerState,
 } from '../utils/trackerStorage';
 import AlfredDispatch from './AlfredDispatch';
+import FitnessSquadPage from './FitnessSquadPage';
 import GoalsPanel from './GoalsPanel';
 import MissionCalendar from './MissionCalendar';
 import NotificationTimer from './NotificationTimer';
 import StreakPanel from './StreakPanel';
 import TaskPanel from './TaskPanel';
 import WaterTracker from './WaterTracker';
+
+type DashboardPage = 'tracker' | 'squad';
 
 const NOTIF_KEY_PREFIX = 'dailytracker_notifs_v1_';
 
@@ -47,10 +51,21 @@ interface DashboardProps {
 
 export default function Dashboard({ user, onLogout }: DashboardProps) {
   const todayKey = getTodayKey();
+  const [activePage, setActivePage] = useState<DashboardPage>('tracker');
   const [selectedDate, setSelectedDate] = useState(todayKey);
   const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
   const [state, setState] = useState<TrackerState>(() => loadTrackerState(user.email));
   const [notifications, setNotifications] = useState<AppNotification[]>(() => loadNotifications(user.email));
+  const [squadStreak, setSquadStreak] = useState<number>(() => {
+    const memberId = normalizeMemberId(user.email);
+    const groups = loadFitnessGroups({ id: memberId, name: user.name });
+    return computeOverallSquadStreak(groups, memberId);
+  });
+
+  function switchPage(page: DashboardPage) {
+    setActivePage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
   useEffect(() => {
     saveTrackerState(user.email, state);
@@ -251,20 +266,53 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
   return (
     <section className="dashboard-shell">
       <header className="dash-header">
-        <div className="dash-brand">
-          <h1>Welcome, {user.name}</h1>
-          <p>
-            {streak.rankTitle} · {formatReadableDate(todayKey)}
-          </p>
+        <div className="dash-header-top">
+          <div className="dash-brand">
+            <h1>Welcome, {user.name}</h1>
+            <p>
+              {streak.rankTitle} · {formatReadableDate(todayKey)}
+            </p>
+          </div>
+
+          <div className="dash-header-controls">
+            <nav className="page-nav" role="tablist" aria-label="Workspace pages">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activePage === 'tracker'}
+                className={activePage === 'tracker' ? 'page-nav-btn page-nav-active' : 'page-nav-btn'}
+                onClick={() => switchPage('tracker')}
+              >
+                Daily Tracker
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activePage === 'squad'}
+                className={activePage === 'squad' ? 'page-nav-btn page-nav-active' : 'page-nav-btn'}
+                onClick={() => switchPage('squad')}
+              >
+                Fitness Squad
+              </button>
+            </nav>
+
+            <button type="button" className="logout-btn" onClick={onLogout}>
+              Sign Out
+            </button>
+          </div>
         </div>
 
-        <div className="dash-header-actions">
+        <div className="dash-kpi-strip">
           <div className="header-stat-pill">
-            <span>Streak</span>
+            <span>Task Streak</span>
             <strong>{streak.currentStreak}d</strong>
           </div>
           <div className="header-stat-pill">
-            <span>Tasks</span>
+            <span>Fitness Streak</span>
+            <strong>{squadStreak}d</strong>
+          </div>
+          <div className="header-stat-pill">
+            <span>Today&apos;s Tasks</span>
             <strong>
               {todayCompleted}/{todayTasks.length}
             </strong>
@@ -279,9 +327,6 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
               <strong>{notifications.length}</strong>
             </div>
           ) : null}
-          <button type="button" className="logout-btn" onClick={onLogout}>
-            Sign Out
-          </button>
         </div>
       </header>
 
@@ -317,72 +362,120 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
         </section>
       ) : null}
 
-      <AlfredDispatch
-        userName={user.name}
-        streak={streak}
-        todayCompleted={todayCompleted}
-        todayPending={todayPending}
-        waterMl={todayWaterMl}
-        waterGoalMl={state.waterGoalMl}
-        waterUnit={state.waterUnit}
-        pendingTasksForSelected={tasksForSelectedDate.filter((t) => !t.completed)}
-        onOracleFocus={(taskId) => setHighlightedTaskId(taskId)}
-      />
-
-      <div className="dash-row">
-        <TaskPanel
-          selectedDate={selectedDate}
-          tasksForDate={tasksForSelectedDate}
-          highlightedTaskId={highlightedTaskId}
-          onCreateTask={handleCreateTask}
-          onToggleTask={handleToggleTask}
-          onDeleteTask={handleDeleteTask}
+      {activePage === 'squad' ? (
+        <FitnessSquadPage
+          user={user}
+          onNotify={handleTriggerAlert}
+          onSquadStreakChange={setSquadStreak}
         />
-
-        <StreakPanel
-          streak={streak}
-          onToggleTodayConsidered={handleToggleTodayConsidered}
-        />
-      </div>
-
-      <div className="dash-row dash-row-calendar">
-        <MissionCalendar
-          tasks={state.tasks}
-          selectedDate={selectedDate}
-          streakConsiderByDate={state.streakConsiderByDate}
-          onSelectDate={(dateKey) => {
-            setSelectedDate(dateKey);
-            setHighlightedTaskId(null);
-          }}
-        />
-
-        <div className="dash-stack">
-          <WaterTracker
-            unit={state.waterUnit}
-            goalMl={state.waterGoalMl}
-            intakeMl={selectedWaterMl}
-            selectedDateLabel={selectedDate === todayKey ? 'Today' : formatReadableDate(selectedDate)}
-            onChangeUnit={handleChangeWaterUnit}
-            onUpdateGoalMl={handleUpdateWaterGoalMl}
-            onAdjustIntakeMl={handleAdjustWaterMl}
-            onResetToday={handleResetWaterForSelected}
+      ) : (
+        <>
+          <AlfredDispatch
+            userName={user.name}
+            streak={streak}
+            todayCompleted={todayCompleted}
+            todayPending={todayPending}
+            waterMl={todayWaterMl}
+            waterGoalMl={state.waterGoalMl}
+            waterUnit={state.waterUnit}
+            pendingTasksForSelected={tasksForSelectedDate.filter((t) => !t.completed)}
+            onOracleFocus={(taskId) => setHighlightedTaskId(taskId)}
           />
 
-          <NotificationTimer
-            userEmail={user.email}
-            unreadCount={notifications.length}
-            onTriggerAlert={handleTriggerAlert}
-          />
-        </div>
-      </div>
+          <div className="dash-row">
+            <TaskPanel
+              selectedDate={selectedDate}
+              tasksForDate={tasksForSelectedDate}
+              highlightedTaskId={highlightedTaskId}
+              onCreateTask={handleCreateTask}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+            />
 
-      <GoalsPanel
-        goals={state.goals}
-        onCreateGoal={handleCreateGoal}
-        onToggleGoal={handleToggleGoal}
-        onStepGoalProgress={handleStepGoalProgress}
-        onDeleteGoal={handleDeleteGoal}
-      />
+            <StreakPanel
+              streak={streak}
+              onToggleTodayConsidered={handleToggleTodayConsidered}
+            />
+          </div>
+
+          <div className="dash-row dash-row-calendar">
+            <MissionCalendar
+              tasks={state.tasks}
+              selectedDate={selectedDate}
+              streakConsiderByDate={state.streakConsiderByDate}
+              onSelectDate={(dateKey) => {
+                setSelectedDate(dateKey);
+                setHighlightedTaskId(null);
+              }}
+            />
+
+            <div className="dash-stack">
+              <WaterTracker
+                unit={state.waterUnit}
+                goalMl={state.waterGoalMl}
+                intakeMl={selectedWaterMl}
+                selectedDateLabel={selectedDate === todayKey ? 'Today' : formatReadableDate(selectedDate)}
+                onChangeUnit={handleChangeWaterUnit}
+                onUpdateGoalMl={handleUpdateWaterGoalMl}
+                onAdjustIntakeMl={handleAdjustWaterMl}
+                onResetToday={handleResetWaterForSelected}
+              />
+
+              <NotificationTimer
+                userEmail={user.email}
+                unreadCount={notifications.length}
+                onTriggerAlert={handleTriggerAlert}
+              />
+            </div>
+          </div>
+
+          <GoalsPanel
+            goals={state.goals}
+            onCreateGoal={handleCreateGoal}
+            onToggleGoal={handleToggleGoal}
+            onStepGoalProgress={handleStepGoalProgress}
+            onDeleteGoal={handleDeleteGoal}
+          />
+        </>
+      )}
+
+      <aside className="side-nav-rail" aria-label="Quick side navigation and scroll">
+        <button
+          type="button"
+          className={activePage === 'tracker' ? 'side-rail-btn side-rail-active' : 'side-rail-btn'}
+          onClick={() => switchPage('tracker')}
+          title="Open Daily Tracker"
+        >
+          Tracker
+        </button>
+        <button
+          type="button"
+          className={activePage === 'squad' ? 'side-rail-btn side-rail-active' : 'side-rail-btn'}
+          onClick={() => switchPage('squad')}
+          title="Open Fitness Squad"
+        >
+          Squad
+        </button>
+        <span className="side-rail-divider" aria-hidden="true" />
+        <button
+          type="button"
+          className="side-rail-btn"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Scroll to top"
+          title="Scroll to top"
+        >
+          ↑ Top
+        </button>
+        <button
+          type="button"
+          className="side-rail-btn"
+          onClick={() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })}
+          aria-label="Scroll to bottom"
+          title="Scroll to bottom"
+        >
+          ↓ End
+        </button>
+      </aside>
     </section>
   );
 }

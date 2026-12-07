@@ -166,7 +166,7 @@ export const STREAK_GOALS: Array<{ minDays: number; title: string }> = [
   { minDays: 0, title: 'Silver' },
 ];
 
-function getRankInfo(streakDays: number): {
+export function getStreakTierInfo(streakDays: number): {
   rankTitle: string;
   nextRankTitle: string | null;
   daysToNextRank: number;
@@ -254,7 +254,7 @@ export function computeStreakSummary(state: TrackerState, todayKey = getTodayKey
     }
   }
 
-  const rank = getRankInfo(currentStreak);
+  const rank = getStreakTierInfo(currentStreak);
 
   return {
     currentStreak,
