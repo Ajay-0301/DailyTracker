@@ -7,4 +7,6 @@ export const env = {
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/dailytracker',
   jwtSecret: process.env.JWT_SECRET || 'dailytracker-dev-secret-change-in-prod',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
 };

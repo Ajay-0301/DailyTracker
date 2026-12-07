@@ -1,5 +1,6 @@
 import type { Types } from 'mongoose';
-import { FitnessGroupModel, type IFitnessGroup } from '../models/FitnessGroup.js';
+import { FitnessGroupModel, type ISquadMemberSubdoc } from '../models/FitnessGroup.js';
+import { FitnessPostModel, type IFitnessPost } from '../models/FitnessPost.js';
 import { StreakDecisionModel } from '../models/StreakDecision.js';
 import { TaskModel } from '../models/Task.js';
 
@@ -125,18 +126,19 @@ export async function computeUserTaskStreak(
 }
 
 export function computeGroupMemberStreak(
-  group: Pick<IFitnessGroup, 'members' | 'posts'>,
+  members: Array<Pick<ISquadMemberSubdoc, 'id'>>,
+  posts: Array<Pick<IFitnessPost, 'authorId' | 'date' | 'approvals'>>,
   memberEmailId: string,
   todayKey = getTodayKey(),
 ): number {
-  const requiredIds = group.members
+  const requiredIds = members
     .filter((m) => m.id !== memberEmailId)
     .map((m) => m.id);
 
   if (requiredIds.length === 0) return 0;
 
   const verifiedDates = new Set<string>();
-  for (const post of group.posts) {
+  for (const post of posts) {
     if (post.authorId !== memberEmailId) continue;
     const isVerified = requiredIds.every((reqId) => post.approvals.includes(reqId));
     if (isVerified) {
@@ -161,12 +163,21 @@ export async function computeOverallUserSquadStreak(memberEmailId: string): Prom
   const normalized = memberEmailId.trim().toLowerCase();
   const groups = await FitnessGroupModel.find(
     { 'members.id': normalized },
-    { members: 1, posts: 1 },
+    { _id: 1, members: 1 },
+  ).lean();
+
+  if (groups.length === 0) return 0;
+
+  const groupIds = groups.map((g) => g._id);
+  const posts = await FitnessPostModel.find(
+    { groupId: { $in: groupIds }, authorId: normalized },
+    { groupId: 1, authorId: 1, date: 1, approvals: 1 },
   ).lean();
 
   let best = 0;
   for (const group of groups) {
-    const s = computeGroupMemberStreak(group, normalized);
+    const groupPosts = posts.filter((p) => String(p.groupId) === String(group._id));
+    const s = computeGroupMemberStreak(group.members, groupPosts, normalized);
     if (s > best) best = s;
   }
   return best;

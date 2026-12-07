@@ -1,8 +1,9 @@
-import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { Router } from 'express';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
 import { FitnessGroupModel, type IFitnessGroup } from '../models/FitnessGroup.js';
+import { FitnessMessageModel, type IFitnessMessage } from '../models/FitnessMessage.js';
+import { FitnessPostModel, type IFitnessPost } from '../models/FitnessPost.js';
 import { NotificationModel } from '../models/Notification.js';
 import { getTodayKey } from '../utils/streak.js';
 
@@ -27,15 +28,48 @@ async function generateUniqueGroupCode(): Promise<string> {
   return `FIT-${Date.now().toString(36).slice(-5).toUpperCase()}`;
 }
 
-function serializeGroup(doc: Pick<IFitnessGroup, '_id' | 'code' | 'name' | 'members' | 'posts' | 'messages' | 'createdAt'>) {
+function serializePost(doc: Pick<IFitnessPost, '_id' | 'authorId' | 'authorName' | 'type' | 'title' | 'details' | 'date' | 'photoDataUrl' | 'approvals' | 'createdAt'>) {
   return {
     id: String(doc._id),
-    code: doc.code,
-    name: doc.name,
+    authorId: doc.authorId,
+    authorName: doc.authorName,
+    type: doc.type,
+    title: doc.title,
+    details: doc.details || '',
+    date: doc.date,
+    photoDataUrl: doc.photoDataUrl,
+    approvals: doc.approvals || [],
     createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
-    members: doc.members.map((m) => ({ id: m.id, name: m.name })),
-    posts: doc.posts,
-    messages: doc.messages,
+  };
+}
+
+function serializeMessage(doc: Pick<IFitnessMessage, '_id' | 'senderId' | 'senderName' | 'text' | 'timeLabel'>) {
+  return {
+    id: String(doc._id),
+    senderId: doc.senderId,
+    senderName: doc.senderName,
+    text: doc.text,
+    createdAt: doc.timeLabel,
+  };
+}
+
+async function hydrateGroup(
+  groupDoc: Pick<IFitnessGroup, '_id' | 'code' | 'name' | 'members' | 'createdAt'>,
+) {
+  const [posts, messages] = await Promise.all([
+    FitnessPostModel.find({ groupId: groupDoc._id }).sort({ createdAt: -1 }).lean(),
+    FitnessMessageModel.find({ groupId: groupDoc._id }).sort({ createdAt: 1 }).limit(200).lean(),
+  ]);
+
+  return {
+    id: String(groupDoc._id),
+    code: groupDoc.code,
+    name: groupDoc.name,
+    createdAt:
+      groupDoc.createdAt instanceof Date ? groupDoc.createdAt.toISOString() : String(groupDoc.createdAt),
+    members: groupDoc.members.map((m) => ({ id: m.id, name: m.name })),
+    posts: posts.map(serializePost),
+    messages: messages.map(serializeMessage),
   };
 }
 
@@ -46,7 +80,8 @@ squadsRouter.get('/', async (req: AuthenticatedRequest, res, next) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    res.json({ groups: groups.map(serializeGroup) });
+    const hydrated = await Promise.all(groups.map(hydrateGroup));
+    res.json({ groups: hydrated });
   } catch (err) {
     next(err);
   }
@@ -76,11 +111,9 @@ squadsRouter.post('/', async (req: AuthenticatedRequest, res, next) => {
           joinedAt: new Date().toISOString(),
         },
       ],
-      posts: [],
-      messages: [],
     });
 
-    res.status(201).json({ group: serializeGroup(created) });
+    res.status(201).json({ group: await hydrateGroup(created) });
   } catch (err) {
     next(err);
   }
@@ -114,7 +147,7 @@ squadsRouter.post('/join', async (req: AuthenticatedRequest, res, next) => {
       await group.save();
     }
 
-    res.json({ group: serializeGroup(group), alreadyMember });
+    res.json({ group: await hydrateGroup(group), alreadyMember });
   } catch (err) {
     next(err);
   }
@@ -156,8 +189,8 @@ squadsRouter.post('/:groupId/posts', async (req: AuthenticatedRequest, res, next
       return;
     }
 
-    const newPost = {
-      id: `pst-${crypto.randomUUID()}`,
+    const createdPost = await FitnessPostModel.create({
+      groupId: group._id,
       authorId: memberEmail,
       authorName: user.name,
       type,
@@ -166,13 +199,12 @@ squadsRouter.post('/:groupId/posts', async (req: AuthenticatedRequest, res, next
       date: getTodayKey(),
       photoDataUrl,
       approvals: [],
-      createdAt: new Date().toISOString(),
-    };
+    });
 
-    group.posts.unshift(newPost);
-    await group.save();
-
-    res.status(201).json({ post: newPost, group: serializeGroup(group) });
+    res.status(201).json({
+      post: serializePost(createdPost),
+      group: await hydrateGroup(group),
+    });
   } catch (err) {
     next(err);
   }
@@ -192,7 +224,11 @@ squadsRouter.post('/:groupId/posts/:postId/approve', async (req: AuthenticatedRe
       return;
     }
 
-    const post = group.posts.find((p) => p.id === req.params.postId);
+    const post = await FitnessPostModel.findOne({
+      _id: req.params.postId,
+      groupId: group._id,
+    });
+
     if (!post) {
       res.status(404).json({ error: 'Post not found.' });
       return;
@@ -218,7 +254,7 @@ squadsRouter.post('/:groupId/posts/:postId/approve', async (req: AuthenticatedRe
     const isNowVerified =
       requiredIds.length > 0 && requiredIds.every((id) => post.approvals.includes(id));
 
-    await group.save();
+    await post.save();
 
     if (!wasVerified && isNowVerified) {
       const authorMember = group.members.find((m) => m.id === post.authorId);
@@ -232,7 +268,11 @@ squadsRouter.post('/:groupId/posts/:postId/approve', async (req: AuthenticatedRe
       }
     }
 
-    res.json({ post, verified: isNowVerified, group: serializeGroup(group) });
+    res.json({
+      post: serializePost(post),
+      verified: isNowVerified,
+      group: await hydrateGroup(group),
+    });
   } catch (err) {
     next(err);
   }
@@ -258,21 +298,19 @@ squadsRouter.post('/:groupId/messages', async (req: AuthenticatedRequest, res, n
       return;
     }
 
-    const msg = {
-      id: `msg-${crypto.randomUUID()}`,
+    const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const createdMsg = await FitnessMessageModel.create({
+      groupId: group._id,
       senderId: memberEmail,
       senderName: user.name,
       text,
-      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
+      timeLabel,
+    });
 
-    group.messages.push(msg);
-    if (group.messages.length > 200) {
-      group.messages = group.messages.slice(-200);
-    }
-    await group.save();
-
-    res.status(201).json({ message: msg, group: serializeGroup(group) });
+    res.status(201).json({
+      message: serializeMessage(createdMsg),
+      group: await hydrateGroup(group),
+    });
   } catch (err) {
     next(err);
   }

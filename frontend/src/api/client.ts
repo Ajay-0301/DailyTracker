@@ -75,6 +75,12 @@ export const authApi = {
       body: JSON.stringify(input),
     });
   },
+  googleLogin(payload: { credential?: string; code?: string }) {
+    return apiRequest<{ token: string; user: UserProfile & { id: string } }>('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
   me() {
     return apiRequest<{ user: UserProfile & { id: string } }>('/api/auth/me');
   },

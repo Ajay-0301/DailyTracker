@@ -11,7 +11,11 @@ export interface IUserTimer {
 export interface IUser extends Document {
   name: string;
   email: string;
-  passwordHash: string;
+  passwordHash?: string;
+  authProvider: 'local' | 'google';
+  googleSub?: string;
+  avatarUrl?: string;
+  lastLoginAt: Date;
   waterGoalMl: number;
   waterUnit: 'ml' | 'L';
   timer: IUserTimer;
@@ -33,7 +37,11 @@ const userSchema = new Schema<IUser>(
   {
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    passwordHash: { type: String, required: true },
+    passwordHash: { type: String, required: false },
+    authProvider: { type: String, enum: ['local', 'google'], default: 'local' },
+    googleSub: { type: String, required: false },
+    avatarUrl: { type: String, required: false },
+    lastLoginAt: { type: Date, default: Date.now },
     waterGoalMl: { type: Number, default: 2500, min: 100, max: 15000 },
     waterUnit: { type: String, enum: ['ml', 'L'], default: 'ml' },
     timer: { type: timerSchema, default: () => ({}) },

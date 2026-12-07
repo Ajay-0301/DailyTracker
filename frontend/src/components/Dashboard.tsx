@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   goalsApi,
   notificationsApi,
-  squadsApi,
   streakApi,
   tasksApi,
   trackerApi,
@@ -19,7 +18,6 @@ import type {
   WaterUnit,
 } from '../types/tracker';
 import { playAlertChime, triggerDeviceNotification } from '../utils/notifications';
-import { computeOverallSquadStreak, normalizeMemberId } from '../utils/squadStorage';
 import {
   computeStreakSummary,
   createInitialTrackerState,
@@ -32,6 +30,7 @@ import FitnessSquadPage from './FitnessSquadPage';
 import GoalsPanel from './GoalsPanel';
 import MissionCalendar from './MissionCalendar';
 import NotificationTimer from './NotificationTimer';
+import ProgressChart from './ProgressChart';
 import StreakPanel from './StreakPanel';
 import TaskPanel from './TaskPanel';
 import WaterTracker from './WaterTracker';
@@ -81,16 +80,34 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
     };
   }, [user.email]);
 
-  // Refresh squad streak & notifications periodically for cross-device updates
+  // Refresh tracker & squad data on window focus and periodically so multiple devices stay synced
   useEffect(() => {
-    const memberId = normalizeMemberId(user.email);
-    const id = window.setInterval(() => {
-      void squadsApi
-        .list()
-        .then((res) => setSquadStreak(computeOverallSquadStreak(res.groups, memberId)))
+    const syncAll = () => {
+      void trackerApi
+        .bootstrap()
+        .then((res) => {
+          setState(res.trackerState);
+          setNotifications(res.notifications);
+          setSquadStreak(res.squadStreak);
+        })
         .catch(() => {});
-    }, 15000);
-    return () => window.clearInterval(id);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncAll();
+      }
+    };
+
+    window.addEventListener('focus', syncAll);
+    document.addEventListener('visibilitychange', onVisibility);
+    const id = window.setInterval(syncAll, 15000);
+
+    return () => {
+      window.removeEventListener('focus', syncAll);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(id);
+    };
   }, [user.email]);
 
   function switchPage(page: DashboardPage) {
@@ -546,6 +563,13 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
             onToggleGoal={handleToggleGoal}
             onStepGoalProgress={handleStepGoalProgress}
             onDeleteGoal={handleDeleteGoal}
+          />
+
+          <ProgressChart
+            tasks={state.tasks}
+            waterByDateMl={state.waterByDateMl}
+            waterGoalMl={state.waterGoalMl}
+            waterUnit={state.waterUnit}
           />
         </>
       )}

@@ -352,9 +352,7 @@ export default function FitnessSquadPage({
 
         {groupNotice ? <p className="squad-notice">{groupNotice}</p> : null}
 
-        <p className="sync-note">
-          Connected to MongoDB API — squads, gym photo proofs, peer approvals, and group chat sync across devices.
-        </p>
+        
       </article>
 
       {activeGroup ? (
