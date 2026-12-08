@@ -42,9 +42,14 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
   const [imageDataUrl, setImageDataUrl] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraCaptureRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     if (!open || loaded) return;
@@ -65,6 +70,101 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages.length, sending, open]);
+
+  function stopCameraStream() {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }
+
+  useEffect(() => {
+    if (!open && cameraOpen) {
+      setCameraOpen(false);
+      stopCameraStream();
+    }
+  }, [open, cameraOpen]);
+
+  useEffect(() => {
+    if (!cameraOpen) {
+      stopCameraStream();
+      return;
+    }
+
+    let cancelled = false;
+    async function startCamera() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraOpen(false);
+        cameraCaptureRef.current?.click();
+        return;
+      }
+      stopCameraStream();
+      setError('');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facingMode } },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      } catch {
+        if (!cancelled) {
+          setCameraOpen(false);
+          setError('Camera access was blocked or unavailable. You can still upload an image.');
+        }
+      }
+    }
+
+    void startCamera();
+    return () => {
+      cancelled = true;
+      stopCameraStream();
+    };
+  }, [cameraOpen, facingMode]);
+
+  function handleOpenCamera() {
+    setError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      cameraCaptureRef.current?.click();
+      return;
+    }
+    setCameraOpen(true);
+  }
+
+  function handleCapturePhoto() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setError('Camera is still warming up. Try again in a moment.');
+      return;
+    }
+
+    const maxWidth = 800;
+    const scale = video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
+    const width = Math.round(video.videoWidth * scale);
+    const height = Math.round(video.videoHeight * scale);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      setError('Could not capture photo.');
+      return;
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+    setImageDataUrl(canvas.toDataURL('image/jpeg', 0.82));
+    setCameraOpen(false);
+    stopCameraStream();
+  }
 
   async function handleImagePick(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -182,6 +282,9 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                   <button type="button" onClick={() => fileRef.current?.click()}>
                     Upload food photo
                   </button>
+                  <button type="button" onClick={handleOpenCamera}>
+                    Take food photo
+                  </button>
                 </div>
               </div>
             ) : (
@@ -218,6 +321,31 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
             </div>
           ) : null}
 
+          {cameraOpen ? (
+            <div className="ai-camera-box">
+              <video ref={videoRef} autoPlay playsInline muted className="ai-camera-video" />
+              <div className="ai-camera-controls">
+                <button
+                  type="button"
+                  className="ai-camera-flip"
+                  onClick={() => setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))}
+                >
+                  Flip
+                </button>
+                <button type="button" className="ai-camera-capture" onClick={handleCapturePhoto}>
+                  Capture
+                </button>
+                <button
+                  type="button"
+                  className="ai-camera-cancel"
+                  onClick={() => setCameraOpen(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {imageDataUrl ? (
             <div className="ai-img-preview-bar">
               <img src={imageDataUrl} alt="Ready to send" />
@@ -235,19 +363,46 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
           ) : null}
 
           <form className="ai-input-bar" onSubmit={handleSubmit}>
-            <label className="ai-upload-btn" title="Upload food or workout photo">
+            <input
+              ref={cameraCaptureRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleImagePick}
+              className="ai-hidden-input"
+              aria-hidden="true"
+              tabIndex={-1}
+            />
+
+            <label className="ai-upload-btn" title="Upload image from device">
               <input ref={fileRef} type="file" accept="image/*" onChange={handleImagePick} />
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"
+                />
+              </svg>
+            </label>
+
+            <button
+              type="button"
+              className={cameraOpen ? 'ai-upload-btn ai-camera-btn-active' : 'ai-upload-btn'}
+              title="Take photo with camera"
+              aria-label="Take photo with camera"
+              onClick={cameraOpen ? () => setCameraOpen(false) : handleOpenCamera}
+              disabled={sending}
+            >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path
                   fill="currentColor"
                   d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9zm3 14a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-2a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
                 />
               </svg>
-            </label>
+            </button>
 
             <input
               type="text"
-              placeholder="Ask a doubt or upload food photo..."
+              placeholder="Ask a doubt or attach photo..."
               value={inputText}
               onChange={(event) => setInputText(event.target.value)}
               disabled={sending}

@@ -3939,12 +3939,70 @@ a {
 
 .ai-input-bar {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
   padding: 12px 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(9, 14, 27, 0.95);
+}
+
+.ai-hidden-input {
+  display: none;
+}
+
+.ai-camera-btn-active {
+  border-color: rgba(227, 200, 78, 0.78);
+  background: rgba(227, 200, 78, 0.22);
+  color: var(--accent);
+}
+
+.ai-camera-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(6, 10, 20, 0.96);
+}
+
+.ai-camera-video {
+  width: 100%;
+  max-height: 200px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid rgba(227, 200, 78, 0.38);
+  background: #04060d;
+}
+
+.ai-camera-controls {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+}
+
+.ai-camera-flip,
+.ai-camera-cancel {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 22, 42, 0.85);
+  color: var(--text);
+  font: 700 0.72rem 'Montserrat', sans-serif;
+  cursor: pointer;
+}
+
+.ai-camera-capture {
+  height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f1da76 0%, #b08b18 100%);
+  color: #070912;
+  font: 800 0.74rem 'Montserrat', sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: pointer;
 }
 
 .ai-upload-btn {
