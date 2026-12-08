@@ -77,7 +77,7 @@ function serializePost(
 }
 
 function serializeMessage(
-  doc: Pick<IFitnessMessage, '_id' | 'senderId' | 'senderName' | 'text' | 'timeLabel'>,
+  doc: Pick<IFitnessMessage, '_id' | 'senderId' | 'senderName' | 'text' | 'timeLabel' | 'editedAt'>,
 ) {
   return {
     id: String(doc._id),
@@ -85,6 +85,7 @@ function serializeMessage(
     senderName: doc.senderName,
     text: doc.text,
     createdAt: doc.timeLabel,
+    edited: Boolean(doc.editedAt),
   };
 }
 
@@ -492,6 +493,95 @@ squadsRouter.post('/:groupId/messages', async (req: AuthenticatedRequest, res, n
 
     res.status(201).json({
       message: serializeMessage(createdMsg),
+      group: await hydrateGroup(group),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+squadsRouter.patch('/:groupId/messages/:messageId', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const memberEmail = req.user!.email.trim().toLowerCase();
+    const group = await FitnessGroupModel.findOne({
+      _id: req.params.groupId,
+      'members.id': memberEmail,
+    });
+
+    if (!group) {
+      res.status(404).json({ error: 'Squad not found or access denied.' });
+      return;
+    }
+
+    const msg = await FitnessMessageModel.findOne({
+      _id: req.params.messageId,
+      groupId: group._id,
+    });
+
+    if (!msg) {
+      res.status(404).json({ error: 'Message not found.' });
+      return;
+    }
+
+    if (msg.senderId !== memberEmail) {
+      res.status(403).json({ error: 'You can only edit your own messages.' });
+      return;
+    }
+
+    const text = String(req.body?.text ?? '').trim();
+    if (!text) {
+      res.status(400).json({ error: 'Message text is required.' });
+      return;
+    }
+
+    msg.text = text;
+    msg.editedAt = new Date();
+    await msg.save();
+
+    res.json({
+      message: serializeMessage(msg),
+      group: await hydrateGroup(group),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+squadsRouter.delete('/:groupId/messages/:messageId', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const memberEmail = req.user!.email.trim().toLowerCase();
+    const group = await FitnessGroupModel.findOne({
+      _id: req.params.groupId,
+      'members.id': memberEmail,
+    });
+
+    if (!group) {
+      res.status(404).json({ error: 'Squad not found or access denied.' });
+      return;
+    }
+
+    const msg = await FitnessMessageModel.findOne({
+      _id: req.params.messageId,
+      groupId: group._id,
+    });
+
+    if (!msg) {
+      res.status(404).json({ error: 'Message not found.' });
+      return;
+    }
+
+    const actor = group.members.find((m) => m.id === memberEmail);
+    const isAdmin = actor ? resolveMemberRole(group, actor) === 'admin' : false;
+
+    if (msg.senderId !== memberEmail && !isAdmin) {
+      res.status(403).json({ error: 'Only the sender or a channel admin can delete this message.' });
+      return;
+    }
+
+    await msg.deleteOne();
+
+    res.json({
+      deletedId: String(msg._id),
       group: await hydrateGroup(group),
     });
   } catch (err) {

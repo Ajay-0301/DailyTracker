@@ -68,6 +68,9 @@ export default function FitnessSquadPage({
 
   // Group chat state
   const [chatInput, setChatInput] = useState('');
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingMessageText, setEditingMessageText] = useState('');
+  const [busyMessageId, setBusyMessageId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const groupStripRef = useRef<HTMLDivElement>(null);
@@ -312,6 +315,50 @@ export default function FitnessSquadPage({
       replaceGroup(group);
     } catch (err) {
       setGroupNotice(err instanceof Error ? err.message : 'Failed to send message.');
+    }
+  }
+
+  function handleStartEditMessage(msgId: string, currentText: string) {
+    setEditingMessageId(msgId);
+    setEditingMessageText(currentText);
+  }
+
+  function handleCancelEditMessage() {
+    setEditingMessageId(null);
+    setEditingMessageText('');
+  }
+
+  async function handleSaveEditMessage(event: FormEvent<HTMLFormElement>, msgId: string) {
+    event.preventDefault();
+    if (!activeGroup) return;
+    const text = editingMessageText.trim();
+    if (!text) return;
+
+    setBusyMessageId(msgId);
+    try {
+      const { group } = await squadsApi.editMessage(activeGroup.id, msgId, text);
+      replaceGroup(group);
+      handleCancelEditMessage();
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Failed to edit message.');
+    } finally {
+      setBusyMessageId(null);
+    }
+  }
+
+  async function handleDeleteMessage(msgId: string) {
+    if (!activeGroup) return;
+    setBusyMessageId(msgId);
+    try {
+      const { group } = await squadsApi.deleteMessage(activeGroup.id, msgId);
+      replaceGroup(group);
+      if (editingMessageId === msgId) {
+        handleCancelEditMessage();
+      }
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Failed to delete message.');
+    } finally {
+      setBusyMessageId(null);
     }
   }
 
@@ -864,6 +911,9 @@ export default function FitnessSquadPage({
                 ) : (
                   activeGroup.messages.map((msg) => {
                     const isMine = msg.senderId === currentMember.id;
+                    const canDelete = isMine || isCurrentUserAdmin;
+                    const isEditing = editingMessageId === msg.id;
+                    const isBusy = busyMessageId === msg.id;
                     return (
                       <div
                         key={msg.id}
@@ -871,9 +921,66 @@ export default function FitnessSquadPage({
                       >
                         <div className="chat-bubble-meta">
                           <strong>{isMine ? 'You' : msg.senderName}</strong>
-                          <span>{msg.createdAt}</span>
+                          <div className="chat-meta-right">
+                            <span>
+                              {msg.createdAt}
+                              {msg.edited ? ' · edited' : ''}
+                            </span>
+                            {!isEditing && (isMine || canDelete) ? (
+                              <div className="chat-msg-actions">
+                                {isMine ? (
+                                  <button
+                                    type="button"
+                                    className="chat-msg-btn"
+                                    disabled={isBusy}
+                                    onClick={() => handleStartEditMessage(msg.id, msg.text)}
+                                  >
+                                    Edit
+                                  </button>
+                                ) : null}
+                                {canDelete ? (
+                                  <button
+                                    type="button"
+                                    className="chat-msg-btn chat-msg-btn-del"
+                                    disabled={isBusy}
+                                    onClick={() => handleDeleteMessage(msg.id)}
+                                  >
+                                    Delete
+                                  </button>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
                         </div>
-                        <p>{msg.text}</p>
+                        {isEditing ? (
+                          <form
+                            className="chat-edit-form"
+                            onSubmit={(event) => handleSaveEditMessage(event, msg.id)}
+                          >
+                            <input
+                              type="text"
+                              value={editingMessageText}
+                              onChange={(event) => setEditingMessageText(event.target.value)}
+                              aria-label="Edit message"
+                              autoFocus
+                            />
+                            <div className="chat-edit-actions">
+                              <button type="submit" className="chat-edit-save" disabled={isBusy}>
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                className="chat-edit-cancel"
+                                disabled={isBusy}
+                                onClick={handleCancelEditMessage}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <p>{msg.text}</p>
+                        )}
                       </div>
                     );
                   })

@@ -109,6 +109,7 @@ export interface SquadChatMessage {
   senderName: string;
   text: string;
   createdAt: string;
+  edited?: boolean;
 }
 
 export interface FitnessGroup {

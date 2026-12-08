@@ -260,6 +260,21 @@ export const squadsApi = {
       },
     );
   },
+  editMessage(groupId: string, messageId: string, text: string) {
+    return apiRequest<{ message: SquadChatMessage; group: FitnessGroup }>(
+      `/api/squads/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ text }),
+      },
+    );
+  },
+  deleteMessage(groupId: string, messageId: string) {
+    return apiRequest<{ deletedId: string; group: FitnessGroup }>(
+      `/api/squads/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}`,
+      { method: 'DELETE' },
+    );
+  },
 };
 
 export const aiApi = {

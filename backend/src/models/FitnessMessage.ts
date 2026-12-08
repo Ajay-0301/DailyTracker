@@ -6,6 +6,7 @@ export interface IFitnessMessage extends Document {
   senderName: string;
   text: string;
   timeLabel: string;
+  editedAt?: Date;
   createdAt: Date;
 }
 
@@ -16,6 +17,7 @@ const fitnessMessageSchema = new Schema<IFitnessMessage>(
     senderName: { type: String, required: true, trim: true },
     text: { type: String, required: true, trim: true },
     timeLabel: { type: String, required: true },
+    editedAt: { type: Date },
   },
   { timestamps: true },
 );
