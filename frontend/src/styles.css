@@ -3621,15 +3621,15 @@ a {
   position: fixed;
   top: 94px;
   right: 24px;
-  z-index: 41;
+  z-index: 60;
   width: min(430px, calc(100vw - 32px));
   max-height: min(600px, calc(100vh - 114px));
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto auto auto;
   border-radius: 18px;
-  border: 1px solid rgba(227, 200, 78, 0.36);
-  background: linear-gradient(165deg, rgba(13, 19, 36, 0.98), rgba(6, 9, 18, 0.98));
-  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(227, 200, 78, 0.42);
+  background: linear-gradient(165deg, #0d1324 0%, #070a14 100%);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.82);
   overflow: hidden;
   animation: cardReveal 0.2s ease-out both;
 }
@@ -3697,10 +3697,11 @@ a {
 .ai-messages {
   padding: 14px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-height: 220px;
+  min-height: 180px;
   scrollbar-width: thin;
   scrollbar-color: rgba(227, 200, 78, 0.28) transparent;
 }
@@ -3912,11 +3913,15 @@ a {
 
 @media (max-width: 640px) {
   .ai-drawer {
-    top: 12px;
+    top: auto;
     left: 12px;
     right: 12px;
-    bottom: 72px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
     width: auto;
-    max-height: none;
+    max-height: min(500px, calc(100dvh - 104px));
+  }
+
+  .ai-messages {
+    min-height: 140px;
   }
 }
