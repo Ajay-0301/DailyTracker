@@ -1,10 +1,12 @@
 import type {
+  AiChatMessage,
   AppNotification,
   FitnessGroup,
   FitnessPost,
   FitnessPostType,
   GoalHorizon,
   SquadChatMessage,
+  SquadMemberRole,
   TaskCategory,
   TaskPriority,
   TimerState,
@@ -190,6 +192,9 @@ export const squadsApi = {
   list() {
     return apiRequest<{ groups: FitnessGroup[] }>('/api/squads');
   },
+  myHistory() {
+    return apiRequest<{ posts: FitnessPost[] }>('/api/squads/my-history');
+  },
   create(name: string) {
     return apiRequest<{ group: FitnessGroup }>('/api/squads', {
       method: 'POST',
@@ -202,9 +207,35 @@ export const squadsApi = {
       body: JSON.stringify({ code }),
     });
   },
+  setMemberRole(groupId: string, memberId: string, role: SquadMemberRole) {
+    return apiRequest<{ group: FitnessGroup }>(
+      `/api/squads/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/role`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ role }),
+      },
+    );
+  },
+  removeMember(groupId: string, memberId: string) {
+    return apiRequest<{ group: FitnessGroup }>(
+      `/api/squads/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}`,
+      { method: 'DELETE' },
+    );
+  },
   createPost(
     groupId: string,
-    input: { type: FitnessPostType; title: string; details: string; photoDataUrl?: string },
+    input: {
+      type: FitnessPostType;
+      title: string;
+      details: string;
+      calories?: number;
+      proteinG?: number;
+      carbsG?: number;
+      fatG?: number;
+      durationMin?: number;
+      date?: string;
+      photoDataUrl?: string;
+    },
   ) {
     return apiRequest<{ post: FitnessPost; group: FitnessGroup }>(
       `/api/squads/${encodeURIComponent(groupId)}/posts`,
@@ -228,5 +259,25 @@ export const squadsApi = {
         body: JSON.stringify({ text }),
       },
     );
+  },
+};
+
+export const aiApi = {
+  listMessages() {
+    return apiRequest<{ messages: AiChatMessage[] }>('/api/ai/messages');
+  },
+  sendMessage(input: { message?: string; imageDataUrl?: string }) {
+    return apiRequest<{ userMessage: AiChatMessage; assistantMessage: AiChatMessage }>(
+      '/api/ai/chat',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    );
+  },
+  clearMessages() {
+    return apiRequest<{ cleared: boolean }>('/api/ai/messages', {
+      method: 'DELETE',
+    });
   },
 };

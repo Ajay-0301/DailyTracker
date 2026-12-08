@@ -74,16 +74,27 @@ export interface StreakSummary {
 
 export type FitnessPostType = 'workout' | 'meal';
 
+export type SquadMemberRole = 'admin' | 'member';
+
 export interface SquadMember {
   id: string; // normalized lowercase email or member id
   name: string;
+  role?: SquadMemberRole;
 }
 
 export interface FitnessPost {
   id: string;
+  groupId?: string;
+  groupName?: string;
+  verified?: boolean;
   type: FitnessPostType;
   title: string;
   details: string;
+  calories?: number;
+  proteinG?: number;
+  carbsG?: number;
+  fatG?: number;
+  durationMin?: number;
   date: string; // YYYY-MM-DD
   createdAt: string;
   authorId: string;
@@ -108,4 +119,12 @@ export interface FitnessGroup {
   members: SquadMember[];
   posts: FitnessPost[];
   messages: SquadChatMessage[];
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  imageDataUrl?: string;
+  createdAt: string;
 }

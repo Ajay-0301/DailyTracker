@@ -2,8 +2,10 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState 
 import { squadsApi } from '../api/client';
 import type {
   FitnessGroup,
+  FitnessPost,
   FitnessPostType,
   SquadMember,
+  SquadMemberRole,
   UserProfile,
 } from '../types/tracker';
 import {
@@ -15,7 +17,8 @@ import {
   isPostVerified,
   normalizeMemberId,
 } from '../utils/squadStorage';
-import { formatReadableDate, STREAK_GOALS } from '../utils/trackerStorage';
+import { formatReadableDate, getTodayKey, STREAK_GOALS } from '../utils/trackerStorage';
+import FitnessCalendar from './FitnessCalendar';
 
 interface FitnessSquadPageProps {
   user: UserProfile;
@@ -36,6 +39,8 @@ export default function FitnessSquadPage({
   );
 
   const [groups, setGroups] = useState<FitnessGroup[]>([]);
+  const [myHistory, setMyHistory] = useState<FitnessPost[]>([]);
+  const [selectedHistoryDate, setSelectedHistoryDate] = useState<string>(() => getTodayKey());
   const [loading, setLoading] = useState(true);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
 
@@ -45,9 +50,15 @@ export default function FitnessSquadPage({
   const [groupNotice, setGroupNotice] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Post composer state
+  // Post composer state (separate boxes for meal macros & workout duration)
   const [postType, setPostType] = useState<FitnessPostType>('workout');
   const [postTitle, setPostTitle] = useState('');
+  const [postDate, setPostDate] = useState(() => getTodayKey());
+  const [caloriesInput, setCaloriesInput] = useState('');
+  const [proteinInput, setProteinInput] = useState('');
+  const [carbsInput, setCarbsInput] = useState('');
+  const [fatInput, setFatInput] = useState('');
+  const [durationInput, setDurationInput] = useState('');
   const [postDetails, setPostDetails] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
   const [composerError, setComposerError] = useState('');
@@ -65,8 +76,12 @@ export default function FitnessSquadPage({
   async function refreshSquads(showSpinner = false) {
     if (showSpinner) setLoading(true);
     try {
-      const res = await squadsApi.list();
-      setGroups(res.groups);
+      const [squadsRes, historyRes] = await Promise.all([
+        squadsApi.list(),
+        squadsApi.myHistory(),
+      ]);
+      setGroups(squadsRes.groups);
+      setMyHistory(historyRes.posts);
     } catch (err) {
       setGroupNotice(err instanceof Error ? err.message : 'Failed to load fitness squads.');
     } finally {
@@ -93,6 +108,12 @@ export default function FitnessSquadPage({
     [groups, selectedGroupId],
   );
 
+  const isCurrentUserAdmin = useMemo(() => {
+    if (!activeGroup) return false;
+    const me = activeGroup.members.find((m) => m.id === currentMember.id);
+    return me?.role === 'admin';
+  }, [activeGroup, currentMember.id]);
+
   useEffect(() => {
     const el = chatListRef.current;
     if (el) {
@@ -117,7 +138,7 @@ export default function FitnessSquadPage({
     event.preventDefault();
     const trimmed = newGroupName.trim();
     if (!trimmed) {
-      setGroupNotice('Enter a squad name to create a group.');
+      setGroupNotice('Enter a channel name to create a group.');
       return;
     }
 
@@ -126,7 +147,7 @@ export default function FitnessSquadPage({
       replaceGroup(group);
       setSelectedGroupId(group.id);
       setNewGroupName('');
-      setGroupNotice(`Created "${group.name}" · Code: ${group.code}`);
+      setGroupNotice(`Created "${group.name}" as Admin · Code: ${group.code}`);
     } catch (err) {
       setGroupNotice(err instanceof Error ? err.message : 'Failed to create group.');
     }
@@ -136,7 +157,7 @@ export default function FitnessSquadPage({
     event.preventDefault();
     const cleanedCode = joinCode.trim().toUpperCase();
     if (!cleanedCode) {
-      setGroupNotice('Enter a group code.');
+      setGroupNotice('Enter a channel code.');
       return;
     }
 
@@ -146,8 +167,33 @@ export default function FitnessSquadPage({
       setSelectedGroupId(group.id);
       setJoinCode('');
       setGroupNotice(alreadyMember ? `Opened "${group.name}".` : `Joined "${group.name}".`);
+      void refreshSquads(false);
     } catch (err) {
-      setGroupNotice(err instanceof Error ? err.message : 'Failed to join squad.');
+      setGroupNotice(err instanceof Error ? err.message : 'Failed to join channel.');
+    }
+  }
+
+  async function handleToggleMemberRole(memberId: string, nextRole: SquadMemberRole) {
+    if (!activeGroup) return;
+    try {
+      const { group } = await squadsApi.setMemberRole(activeGroup.id, memberId, nextRole);
+      replaceGroup(group);
+      setGroupNotice(
+        nextRole === 'admin' ? 'Promoted member to channel admin.' : 'Changed admin to member.',
+      );
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Could not update role.');
+    }
+  }
+
+  async function handleRemoveMember(memberId: string, memberName: string) {
+    if (!activeGroup) return;
+    try {
+      const { group } = await squadsApi.removeMember(activeGroup.id, memberId);
+      replaceGroup(group);
+      setGroupNotice(`Removed ${memberName} from ${activeGroup.name}.`);
+    } catch (err) {
+      setGroupNotice(err instanceof Error ? err.message : 'Could not remove member.');
     }
   }
 
@@ -157,7 +203,7 @@ export default function FitnessSquadPage({
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
     } catch {
-      setGroupNotice(`Squad Code: ${code}`);
+      setGroupNotice(`Channel Code: ${code}`);
     }
   }
 
@@ -176,6 +222,13 @@ export default function FitnessSquadPage({
     }
   }
 
+  function parseInputNum(val: string): number | undefined {
+    const trimmed = val.trim();
+    if (!trimmed) return undefined;
+    const num = Number(trimmed);
+    return Number.isFinite(num) && num >= 0 ? num : undefined;
+  }
+
   async function handleCreatePost(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeGroup) return;
@@ -183,9 +236,7 @@ export default function FitnessSquadPage({
     const trimmedTitle = postTitle.trim();
     if (!trimmedTitle) {
       setComposerError(
-        postType === 'workout'
-          ? 'Enter your workout title.'
-          : 'Enter the meal or food you had.',
+        postType === 'workout' ? 'Enter your workout title.' : 'Enter the meal or food name.',
       );
       return;
     }
@@ -201,16 +252,29 @@ export default function FitnessSquadPage({
         type: postType,
         title: trimmedTitle,
         details: postDetails.trim(),
+        calories: postType === 'meal' ? parseInputNum(caloriesInput) : undefined,
+        proteinG: postType === 'meal' ? parseInputNum(proteinInput) : undefined,
+        carbsG: postType === 'meal' ? parseInputNum(carbsInput) : undefined,
+        fatG: postType === 'meal' ? parseInputNum(fatInput) : undefined,
+        durationMin: postType === 'workout' ? parseInputNum(durationInput) : undefined,
+        date: postDate || getTodayKey(),
         photoDataUrl: photoDataUrl || undefined,
       });
       replaceGroup(group);
+      setSelectedHistoryDate(postDate || getTodayKey());
       setPostTitle('');
+      setCaloriesInput('');
+      setProteinInput('');
+      setCarbsInput('');
+      setFatInput('');
+      setDurationInput('');
       setPostDetails('');
       setPhotoDataUrl('');
       setComposerError('');
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+      void refreshSquads(false);
     } catch (err) {
       setComposerError(err instanceof Error ? err.message : 'Failed to share post.');
     } finally {
@@ -224,6 +288,7 @@ export default function FitnessSquadPage({
     try {
       const { post, verified, group } = await squadsApi.approvePost(activeGroup.id, postId);
       replaceGroup(group);
+      void refreshSquads(false);
       if (verified && onNotify) {
         onNotify(
           'Squad Proof Verified',
@@ -270,8 +335,8 @@ export default function FitnessSquadPage({
       <article className="dash-card squad-top-card">
         <div className="dash-card-head">
           <div>
-            <span className="dash-eyebrow">Fitness Groups</span>
-            <h2>Create or Join a Squad</h2>
+            <span className="dash-eyebrow">Fitness Channels · Multi-Channel</span>
+            <h2>Your Channels ({groups.length})</h2>
           </div>
 
           {groups.length > 0 ? (
@@ -280,7 +345,7 @@ export default function FitnessSquadPage({
                 type="button"
                 className="side-scroll-btn"
                 onClick={() => scrollGroups('left')}
-                aria-label="Scroll groups left"
+                aria-label="Scroll channels left"
               >
                 ‹
               </button>
@@ -288,7 +353,7 @@ export default function FitnessSquadPage({
                 type="button"
                 className="side-scroll-btn"
                 onClick={() => scrollGroups('right')}
-                aria-label="Scroll groups right"
+                aria-label="Scroll channels right"
               >
                 ›
               </button>
@@ -297,11 +362,12 @@ export default function FitnessSquadPage({
         </div>
 
         {loading ? (
-          <p className="task-empty">Loading your fitness squads...</p>
+          <p className="task-empty">Loading your fitness channels...</p>
         ) : groups.length > 0 ? (
           <div className="squad-strip" ref={groupStripRef}>
             {groups.map((group) => {
               const isSelected = activeGroup?.id === group.id;
+              const myRole = group.members.find((m) => m.id === currentMember.id)?.role ?? 'member';
               return (
                 <button
                   key={group.id}
@@ -309,7 +375,10 @@ export default function FitnessSquadPage({
                   className={isSelected ? 'squad-chip squad-chip-active' : 'squad-chip'}
                   onClick={() => setSelectedGroupId(group.id)}
                 >
-                  <strong>{group.name}</strong>
+                  <div className="squad-chip-top">
+                    <strong>{group.name}</strong>
+                    {myRole === 'admin' ? <span className="admin-tag">Admin</span> : null}
+                  </div>
                   <span>
                     {group.code} · {group.members.length}{' '}
                     {group.members.length === 1 ? 'member' : 'members'}
@@ -320,7 +389,7 @@ export default function FitnessSquadPage({
           </div>
         ) : (
           <p className="task-empty">
-            No fitness squads yet. Create a group below to generate a unique code, or join a friend&apos;s code.
+            No fitness channels yet. Create a channel (you become Admin) or join multiple channels with friend codes.
           </p>
         )}
 
@@ -328,21 +397,21 @@ export default function FitnessSquadPage({
           <form className="squad-inline-form" onSubmit={handleCreateGroup}>
             <input
               type="text"
-              placeholder="New squad name..."
+              placeholder="New channel name..."
               value={newGroupName}
               onChange={(event) => setNewGroupName(event.target.value)}
-              aria-label="New squad name"
+              aria-label="New channel name"
             />
-            <button type="submit">+ Create Group</button>
+            <button type="submit">+ Create Channel</button>
           </form>
 
           <form className="squad-inline-form" onSubmit={handleJoinGroup}>
             <input
               type="text"
-              placeholder="Enter friend's unique ID code..."
+              placeholder="Join channel with code..."
               value={joinCode}
               onChange={(event) => setJoinCode(event.target.value)}
-              aria-label="Join group by code"
+              aria-label="Join channel by code"
             />
             <button type="submit" className="squad-join-btn">
               Join Code
@@ -351,8 +420,6 @@ export default function FitnessSquadPage({
         </div>
 
         {groupNotice ? <p className="squad-notice">{groupNotice}</p> : null}
-
-        
       </article>
 
       {activeGroup ? (
@@ -362,8 +429,8 @@ export default function FitnessSquadPage({
             <article className="dash-card">
               <div className="dash-card-head">
                 <div>
-                  <span className="dash-eyebrow">Share Update</span>
-                  <h2>Post Meal or Workout Proof</h2>
+                  <span className="dash-eyebrow">Share Update · {activeGroup.name}</span>
+                  <h2>Post Meal or Workout</h2>
                 </div>
                 <span className="squad-acting-badge">{currentMember.name}</span>
               </div>
@@ -396,30 +463,114 @@ export default function FitnessSquadPage({
               </div>
 
               <form className="squad-post-form" onSubmit={handleCreatePost}>
-                <input
-                  type="text"
-                  className="task-title-input"
-                  placeholder={
-                    postType === 'workout' ? 'Workout title...' : 'Meal or food title...'
-                  }
-                  value={postTitle}
-                  onChange={(event) => {
-                    setPostTitle(event.target.value);
-                    if (composerError) setComposerError('');
-                  }}
-                />
+                <div className="post-title-date-row">
+                  <label className="field-block">
+                    <span>{postType === 'workout' ? 'Workout Title' : 'Meal / Food Name'}</span>
+                    <input
+                      type="text"
+                      className="task-title-input"
+                      placeholder={
+                        postType === 'workout'
+                          ? 'e.g. Push Day + Cardio'
+                          : 'e.g. Grilled Chicken Rice Bowl'
+                      }
+                      value={postTitle}
+                      onChange={(event) => {
+                        setPostTitle(event.target.value);
+                        if (composerError) setComposerError('');
+                      }}
+                    />
+                  </label>
 
-                <input
-                  type="text"
-                  className="task-title-input"
-                  placeholder={
-                    postType === 'workout'
-                      ? 'Duration, reps, or notes...'
-                      : 'Calories, protein, or ingredients...'
-                  }
-                  value={postDetails}
-                  onChange={(event) => setPostDetails(event.target.value)}
-                />
+                  <label className="field-block">
+                    <span>Date</span>
+                    <input
+                      type="date"
+                      className="task-title-input"
+                      value={postDate}
+                      onChange={(event) => setPostDate(event.target.value)}
+                      aria-label="Log date"
+                    />
+                  </label>
+                </div>
+
+                {postType === 'meal' ? (
+                  <div className="macro-inputs-grid">
+                    <label className="field-block">
+                      <span>Calories (kcal)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        placeholder="e.g. 540"
+                        value={caloriesInput}
+                        onChange={(event) => setCaloriesInput(event.target.value)}
+                      />
+                    </label>
+                    <label className="field-block">
+                      <span>Protein (g)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.5"
+                        placeholder="e.g. 42"
+                        value={proteinInput}
+                        onChange={(event) => setProteinInput(event.target.value)}
+                      />
+                    </label>
+                    <label className="field-block">
+                      <span>Carbs (g)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.5"
+                        placeholder="e.g. 55"
+                        value={carbsInput}
+                        onChange={(event) => setCarbsInput(event.target.value)}
+                      />
+                    </label>
+                    <label className="field-block">
+                      <span>Fat (g)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.5"
+                        placeholder="e.g. 14"
+                        value={fatInput}
+                        onChange={(event) => setFatInput(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <div className="workout-inputs-grid">
+                    <label className="field-block">
+                      <span>Duration (minutes)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        placeholder="e.g. 45"
+                        value={durationInput}
+                        onChange={(event) => setDurationInput(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <label className="field-block">
+                  <span>{postType === 'workout' ? 'Sets, Reps & Notes' : 'Ingredients / Notes'}</span>
+                  <input
+                    type="text"
+                    className="task-title-input"
+                    placeholder={
+                      postType === 'workout'
+                        ? 'e.g. Bench 4x8, Incline DB 3x10'
+                        : 'e.g. 200g chicken breast, basmati rice, broccoli'
+                    }
+                    value={postDetails}
+                    onChange={(event) => setPostDetails(event.target.value)}
+                  />
+                </label>
 
                 <div className="proof-upload-row">
                   <label className="proof-file-label">
@@ -441,7 +592,7 @@ export default function FitnessSquadPage({
                   </label>
 
                   <button type="submit" className="task-add-btn" disabled={submittingPost}>
-                    {submittingPost ? 'Sharing...' : 'Share to Squad'}
+                    {submittingPost ? 'Sharing...' : 'Share to Channel'}
                   </button>
                 </div>
 
@@ -473,10 +624,10 @@ export default function FitnessSquadPage({
               <div className="dash-card-head">
                 <div>
                   <span className="dash-eyebrow">{activeGroup.name}</span>
-                  <h2>Squad Proofs &amp; Meals</h2>
+                  <h2>Channel Proofs &amp; Meals</h2>
                 </div>
 
-                <div className="task-filter-row" role="tablist" aria-label="Filter squad feed">
+                <div className="task-filter-row" role="tablist" aria-label="Filter channel feed">
                   {(['all', 'workout', 'meal', 'pending'] as FeedFilter[]).map((item) => (
                     <button
                       key={item}
@@ -500,7 +651,7 @@ export default function FitnessSquadPage({
 
               <div className="squad-feed-list">
                 {visiblePosts.length === 0 ? (
-                  <p className="task-empty">No meals or workout proofs posted yet.</p>
+                  <p className="task-empty">No meals or workout proofs posted in this channel yet.</p>
                 ) : (
                   visiblePosts.map((post) => {
                     const requiredApprovers = getRequiredApprovers(activeGroup, post.authorId);
@@ -540,6 +691,31 @@ export default function FitnessSquadPage({
                         </div>
 
                         <h3 className="squad-post-title">{post.title}</h3>
+
+                        {(typeof post.calories === 'number' ||
+                          typeof post.proteinG === 'number' ||
+                          typeof post.carbsG === 'number' ||
+                          typeof post.fatG === 'number' ||
+                          typeof post.durationMin === 'number') ? (
+                          <div className="macro-chips">
+                            {typeof post.calories === 'number' ? (
+                              <span className="macro-chip macro-kcal">{post.calories} kcal</span>
+                            ) : null}
+                            {typeof post.proteinG === 'number' ? (
+                              <span className="macro-chip macro-protein">{post.proteinG}g Protein</span>
+                            ) : null}
+                            {typeof post.carbsG === 'number' ? (
+                              <span className="macro-chip">{post.carbsG}g Carbs</span>
+                            ) : null}
+                            {typeof post.fatG === 'number' ? (
+                              <span className="macro-chip">{post.fatG}g Fat</span>
+                            ) : null}
+                            {typeof post.durationMin === 'number' ? (
+                              <span className="macro-chip macro-protein">{post.durationMin} min</span>
+                            ) : null}
+                          </div>
+                        ) : null}
+
                         {post.details ? <p className="squad-post-details">{post.details}</p> : null}
 
                         {post.photoDataUrl ? (
@@ -580,7 +756,7 @@ export default function FitnessSquadPage({
                               {actorApproved ? 'Approved ✓ (Undo)' : 'Approve Proof'}
                             </button>
                           ) : isSelf && !verified && requiredApprovers.length > 0 ? (
-                            <span className="self-note">Waiting on squad approvals</span>
+                            <span className="self-note">Waiting on channel approvals</span>
                           ) : null}
                         </div>
                       </div>
@@ -591,7 +767,7 @@ export default function FitnessSquadPage({
             </article>
           </div>
 
-          {/* Right Column: Fitness Daily Streak + Group Chat + Squad Members */}
+          {/* Right Column: Fitness Daily Streak + Group Chat + Channel Members & Admin Controls */}
           <aside className="dash-stack">
             {squadStreak ? (
               <article className="dash-card streak-card">
@@ -601,12 +777,13 @@ export default function FitnessSquadPage({
                     <h2>Fitness Daily Streak</h2>
                   </div>
                   <span
-                    className={`streak-pill ${squadStreak.todayVerified
-                      ? 'streak-pill-active'
-                      : squadStreak.todayPending
-                        ? 'streak-pill-pending'
-                        : 'streak-pill-muted'
-                      }`}
+                    className={`streak-pill ${
+                      squadStreak.todayVerified
+                        ? 'streak-pill-active'
+                        : squadStreak.todayPending
+                          ? 'streak-pill-pending'
+                          : 'streak-pill-muted'
+                    }`}
                   >
                     {squadStreak.todayVerified
                       ? 'Verified (+1)'
@@ -715,12 +892,14 @@ export default function FitnessSquadPage({
               </form>
             </article>
 
-            {/* Squad Members & Invite Code */}
+            {/* Channel Members & Admin Controls */}
             <article className="dash-card">
               <div className="dash-card-head">
                 <div>
-                  <span className="dash-eyebrow">Invite Code</span>
-                  <h2>Squad Members</h2>
+                  <span className="dash-eyebrow">
+                    {isCurrentUserAdmin ? 'Admin Controls Active' : 'Channel Code'}
+                  </span>
+                  <h2>Channel Members</h2>
                 </div>
                 <button
                   type="button"
@@ -732,28 +911,59 @@ export default function FitnessSquadPage({
               </div>
 
               <p className="squad-rule-summary">
-                Share code <strong>{activeGroup.code}</strong> with friends. When someone posts
-                proof, all <strong>{Math.max(1, activeGroup.members.length - 1)}</strong> other
-                members must approve it to add to their fitness streak.
+                Share code <strong>{activeGroup.code}</strong> to invite friends. Admins can
+                promote other members to Admin or remove members.
               </p>
 
               <div className="roster-list">
                 {activeGroup.members.map((member) => {
                   const memberStreak = computeMemberSquadStreak(activeGroup, member.id);
                   const isMe = member.id === currentMember.id;
+                  const role: SquadMemberRole = member.role === 'admin' ? 'admin' : 'member';
+                  const adminCount = activeGroup.members.filter((m) => m.role === 'admin').length;
+
                   return (
                     <div
                       key={member.id}
                       className={isMe ? 'roster-item roster-item-active' : 'roster-item'}
                     >
                       <div className="roster-info">
-                        <strong>
-                          {member.name}
-                          {isMe ? ' (You)' : ''}
-                        </strong>
-                        <span>{memberStreak}d verified streak</span>
+                        <div className="roster-name-line">
+                          <strong>
+                            {member.name}
+                            {isMe ? ' (You)' : ''}
+                          </strong>
+                          <span className={role === 'admin' ? 'admin-tag' : 'roster-role-tag'}>
+                            {role === 'admin' ? 'Admin' : 'Member'}
+                          </span>
+                        </div>
+                        <span className="roster-streak-sub">{memberStreak}d verified streak</span>
                       </div>
-                      <span className="roster-role-tag">{isMe ? 'You' : 'Member'}</span>
+
+                      {isCurrentUserAdmin && !isMe ? (
+                        <div className="roster-admin-actions">
+                          <button
+                            type="button"
+                            className="roster-action-btn"
+                            disabled={role === 'admin' && adminCount <= 1}
+                            onClick={() =>
+                              void handleToggleMemberRole(
+                                member.id,
+                                role === 'admin' ? 'member' : 'admin',
+                              )
+                            }
+                          >
+                            {role === 'admin' ? 'Demote' : 'Make Admin'}
+                          </button>
+                          <button
+                            type="button"
+                            className="roster-remove-btn"
+                            onClick={() => void handleRemoveMember(member.id, member.name)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}
@@ -762,6 +972,13 @@ export default function FitnessSquadPage({
           </aside>
         </div>
       ) : null}
+
+      {/* Full-width Personal Fitness Calendar & Daily Nutrition/Workout Breakdown */}
+      <FitnessCalendar
+        posts={myHistory}
+        selectedDate={selectedHistoryDate}
+        onSelectDate={setSelectedHistoryDate}
+      />
     </section>
   );
 }

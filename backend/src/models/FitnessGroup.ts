@@ -1,9 +1,12 @@
 import mongoose, { Schema, type Document, type Types } from 'mongoose';
 
+export type SquadMemberRole = 'admin' | 'member';
+
 export interface ISquadMemberSubdoc {
   userId: Types.ObjectId;
   id: string; // normalized lowercase email
   name: string;
+  role: SquadMemberRole;
   joinedAt: string;
 }
 
@@ -20,6 +23,7 @@ const squadMemberSchema = new Schema<ISquadMemberSubdoc>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     id: { type: String, required: true },
     name: { type: String, required: true },
+    role: { type: String, enum: ['admin', 'member'], default: 'member' },
     joinedAt: { type: String, required: true },
   },
   { _id: false },

@@ -25,6 +25,7 @@ import {
   formatWaterAmount,
   getTodayKey,
 } from '../utils/trackerStorage';
+import AiChatbot, { AiCoachButton } from './AiChatbot';
 import AlfredDispatch from './AlfredDispatch';
 import FitnessSquadPage from './FitnessSquadPage';
 import GoalsPanel from './GoalsPanel';
@@ -45,6 +46,7 @@ interface DashboardProps {
 export default function Dashboard({ user, onLogout }: DashboardProps) {
   const todayKey = getTodayKey();
   const [activePage, setActivePage] = useState<DashboardPage>('tracker');
+  const [aiOpen, setAiOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(todayKey);
   const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
   const [state, setState] = useState<TrackerState>(() => createInitialTrackerState());
@@ -393,6 +395,8 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
           </div>
 
           <div className="dash-header-controls">
+            <AiCoachButton open={aiOpen} onToggle={() => setAiOpen((prev) => !prev)} />
+
             <nav className="page-nav" role="tablist" aria-label="Workspace pages">
               <button
                 type="button"
@@ -611,6 +615,8 @@ export default function Dashboard({ user, onLogout }: DashboardProps) {
           ↓ End
         </button>
       </aside>
+
+      <AiChatbot open={aiOpen} onClose={() => setAiOpen(false)} />
     </section>
   );
 }

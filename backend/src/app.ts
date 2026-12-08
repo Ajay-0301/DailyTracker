@@ -3,6 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { aiRouter } from './routes/ai.js';
 import { authRouter } from './routes/auth.js';
 import { goalsRouter } from './routes/goals.js';
 import { notificationsRouter } from './routes/notifications.js';
@@ -37,6 +38,7 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/ai', aiRouter);
   app.use('/api/tracker', trackerRouter);
   app.use('/api/tasks', tasksRouter);
   app.use('/api/goals', goalsRouter);

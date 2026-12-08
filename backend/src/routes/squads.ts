@@ -28,14 +28,47 @@ async function generateUniqueGroupCode(): Promise<string> {
   return `FIT-${Date.now().toString(36).slice(-5).toUpperCase()}`;
 }
 
-function serializePost(doc: Pick<IFitnessPost, '_id' | 'authorId' | 'authorName' | 'type' | 'title' | 'details' | 'date' | 'photoDataUrl' | 'approvals' | 'createdAt'>) {
+function parseOptionalNumber(val: unknown): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return undefined;
+  return Math.round(num * 10) / 10;
+}
+
+function serializePost(
+  doc: Pick<
+    IFitnessPost,
+    | '_id'
+    | 'groupId'
+    | 'authorId'
+    | 'authorName'
+    | 'type'
+    | 'title'
+    | 'details'
+    | 'calories'
+    | 'proteinG'
+    | 'carbsG'
+    | 'fatG'
+    | 'durationMin'
+    | 'date'
+    | 'photoDataUrl'
+    | 'approvals'
+    | 'createdAt'
+  >,
+) {
   return {
     id: String(doc._id),
+    groupId: String(doc.groupId),
     authorId: doc.authorId,
     authorName: doc.authorName,
     type: doc.type,
     title: doc.title,
     details: doc.details || '',
+    calories: typeof doc.calories === 'number' ? doc.calories : undefined,
+    proteinG: typeof doc.proteinG === 'number' ? doc.proteinG : undefined,
+    carbsG: typeof doc.carbsG === 'number' ? doc.carbsG : undefined,
+    fatG: typeof doc.fatG === 'number' ? doc.fatG : undefined,
+    durationMin: typeof doc.durationMin === 'number' ? doc.durationMin : undefined,
     date: doc.date,
     photoDataUrl: doc.photoDataUrl,
     approvals: doc.approvals || [],
@@ -43,7 +76,9 @@ function serializePost(doc: Pick<IFitnessPost, '_id' | 'authorId' | 'authorName'
   };
 }
 
-function serializeMessage(doc: Pick<IFitnessMessage, '_id' | 'senderId' | 'senderName' | 'text' | 'timeLabel'>) {
+function serializeMessage(
+  doc: Pick<IFitnessMessage, '_id' | 'senderId' | 'senderName' | 'text' | 'timeLabel'>,
+) {
   return {
     id: String(doc._id),
     senderId: doc.senderId,
@@ -53,8 +88,17 @@ function serializeMessage(doc: Pick<IFitnessMessage, '_id' | 'senderId' | 'sende
   };
 }
 
+function resolveMemberRole(
+  group: Pick<IFitnessGroup, 'createdBy'>,
+  member: { userId: mongoose.Types.ObjectId; role?: string },
+): 'admin' | 'member' {
+  if (member.role === 'admin') return 'admin';
+  if (String(member.userId) === String(group.createdBy)) return 'admin';
+  return 'member';
+}
+
 async function hydrateGroup(
-  groupDoc: Pick<IFitnessGroup, '_id' | 'code' | 'name' | 'members' | 'createdAt'>,
+  groupDoc: Pick<IFitnessGroup, '_id' | 'code' | 'name' | 'createdBy' | 'members' | 'createdAt'>,
 ) {
   const [posts, messages] = await Promise.all([
     FitnessPostModel.find({ groupId: groupDoc._id }).sort({ createdAt: -1 }).lean(),
@@ -65,9 +109,14 @@ async function hydrateGroup(
     id: String(groupDoc._id),
     code: groupDoc.code,
     name: groupDoc.name,
+    createdBy: String(groupDoc.createdBy),
     createdAt:
       groupDoc.createdAt instanceof Date ? groupDoc.createdAt.toISOString() : String(groupDoc.createdAt),
-    members: groupDoc.members.map((m) => ({ id: m.id, name: m.name })),
+    members: groupDoc.members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      role: resolveMemberRole(groupDoc, m),
+    })),
     posts: posts.map(serializePost),
     messages: messages.map(serializeMessage),
   };
@@ -82,6 +131,40 @@ squadsRouter.get('/', async (req: AuthenticatedRequest, res, next) => {
 
     const hydrated = await Promise.all(groups.map(hydrateGroup));
     res.json({ groups: hydrated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+squadsRouter.get('/my-history', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const memberEmail = req.user!.email.trim().toLowerCase();
+    const [groups, posts] = await Promise.all([
+      FitnessGroupModel.find({ 'members.id': memberEmail }, { _id: 1, name: 1, members: 1 }).lean(),
+      FitnessPostModel.find({ authorId: memberEmail }).sort({ date: -1, createdAt: -1 }).lean(),
+    ]);
+
+    const groupMap = new Map<string, { name: string; members: Array<{ id: string }> }>();
+    for (const g of groups) {
+      groupMap.set(String(g._id), { name: g.name, members: g.members });
+    }
+
+    const history = posts.map((post) => {
+      const grp = groupMap.get(String(post.groupId));
+      const requiredIds = grp
+        ? grp.members.filter((m) => m.id !== post.authorId).map((m) => m.id)
+        : [];
+      const verified =
+        requiredIds.length > 0 && requiredIds.every((id) => post.approvals.includes(id));
+
+      return {
+        ...serializePost(post),
+        groupName: grp?.name ?? 'Squad',
+        verified,
+      };
+    });
+
+    res.json({ posts: history });
   } catch (err) {
     next(err);
   }
@@ -108,6 +191,7 @@ squadsRouter.post('/', async (req: AuthenticatedRequest, res, next) => {
           userId: new mongoose.Types.ObjectId(user.id),
           id: memberEmail,
           name: user.name,
+          role: 'admin',
           joinedAt: new Date().toISOString(),
         },
       ],
@@ -142,12 +226,104 @@ squadsRouter.post('/join', async (req: AuthenticatedRequest, res, next) => {
         userId: new mongoose.Types.ObjectId(user.id),
         id: memberEmail,
         name: user.name,
+        role: 'member',
         joinedAt: new Date().toISOString(),
       });
       await group.save();
     }
 
     res.json({ group: await hydrateGroup(group), alreadyMember });
+  } catch (err) {
+    next(err);
+  }
+});
+
+squadsRouter.patch('/:groupId/members/:memberId/role', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const actorEmail = req.user!.email.trim().toLowerCase();
+    const targetEmail = decodeURIComponent(String(req.params.memberId ?? '')).trim().toLowerCase();
+    const nextRole = req.body?.role === 'admin' ? 'admin' : req.body?.role === 'member' ? 'member' : null;
+
+    if (!nextRole) {
+      res.status(400).json({ error: 'Role must be "admin" or "member".' });
+      return;
+    }
+
+    const group = await FitnessGroupModel.findOne({
+      _id: req.params.groupId,
+      'members.id': actorEmail,
+    });
+
+    if (!group) {
+      res.status(404).json({ error: 'Squad not found or access denied.' });
+      return;
+    }
+
+    const actor = group.members.find((m) => m.id === actorEmail);
+    if (!actor || resolveMemberRole(group, actor) !== 'admin') {
+      res.status(403).json({ error: 'Only a channel admin can change member roles.' });
+      return;
+    }
+
+    const target = group.members.find((m) => m.id === targetEmail);
+    if (!target) {
+      res.status(404).json({ error: 'Target member not found in this channel.' });
+      return;
+    }
+
+    if (nextRole === 'member') {
+      const adminCount = group.members.filter((m) => resolveMemberRole(group, m) === 'admin').length;
+      if (adminCount <= 1 && resolveMemberRole(group, target) === 'admin') {
+        res.status(400).json({ error: 'Channel must have at least one admin.' });
+        return;
+      }
+    }
+
+    target.role = nextRole;
+    await group.save();
+
+    res.json({ group: await hydrateGroup(group) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+squadsRouter.delete('/:groupId/members/:memberId', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const actorEmail = req.user!.email.trim().toLowerCase();
+    const targetEmail = decodeURIComponent(String(req.params.memberId ?? '')).trim().toLowerCase();
+
+    const group = await FitnessGroupModel.findOne({
+      _id: req.params.groupId,
+      'members.id': actorEmail,
+    });
+
+    if (!group) {
+      res.status(404).json({ error: 'Squad not found or access denied.' });
+      return;
+    }
+
+    const actor = group.members.find((m) => m.id === actorEmail);
+    if (!actor || resolveMemberRole(group, actor) !== 'admin') {
+      res.status(403).json({ error: 'Only a channel admin can remove members.' });
+      return;
+    }
+
+    if (targetEmail === actorEmail) {
+      res.status(400).json({ error: 'Admins cannot remove themselves.' });
+      return;
+    }
+
+    const target = group.members.find((m) => m.id === targetEmail);
+    if (!target) {
+      res.status(404).json({ error: 'Member not found in this channel.' });
+      return;
+    }
+
+    group.members = group.members.filter((m) => m.id !== targetEmail);
+    await group.save();
+
+    res.json({ group: await hydrateGroup(group) });
   } catch (err) {
     next(err);
   }
@@ -171,6 +347,8 @@ squadsRouter.post('/:groupId/posts', async (req: AuthenticatedRequest, res, next
       req.body?.type === 'meal' ? 'meal' : req.body?.type === 'workout' ? 'workout' : null;
     const title = String(req.body?.title ?? '').trim();
     const details = String(req.body?.details ?? '').trim();
+    const rawDate = typeof req.body?.date === 'string' ? req.body.date.trim() : '';
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getTodayKey();
     const photoDataUrl =
       typeof req.body?.photoDataUrl === 'string' && req.body.photoDataUrl.trim()
         ? req.body.photoDataUrl.trim()
@@ -196,7 +374,12 @@ squadsRouter.post('/:groupId/posts', async (req: AuthenticatedRequest, res, next
       type,
       title,
       details,
-      date: getTodayKey(),
+      calories: parseOptionalNumber(req.body?.calories),
+      proteinG: parseOptionalNumber(req.body?.proteinG),
+      carbsG: parseOptionalNumber(req.body?.carbsG),
+      fatG: parseOptionalNumber(req.body?.fatG),
+      durationMin: parseOptionalNumber(req.body?.durationMin),
+      date,
       photoDataUrl,
       approvals: [],
     });
