@@ -122,10 +122,20 @@ export interface FitnessGroup {
   messages: SquadChatMessage[];
 }
 
+export interface AiMealSuggestion {
+  title: string;
+  calories?: number;
+  proteinG?: number;
+  carbsG?: number;
+  fatG?: number;
+  details?: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   imageDataUrl?: string;
+  mealSuggestion?: AiMealSuggestion;
   createdAt: string;
 }

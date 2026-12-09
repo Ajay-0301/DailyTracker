@@ -3886,6 +3886,69 @@ a {
   word-break: break-word;
 }
 
+.ai-meal-action-card {
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(227, 200, 78, 0.34);
+  background: rgba(7, 11, 22, 0.78);
+  display: grid;
+  gap: 8px;
+}
+
+.ai-meal-action-head strong {
+  font-size: 0.82rem;
+  color: var(--accent);
+}
+
+.ai-meal-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ai-meal-select {
+  flex: 1 1 120px;
+  min-width: 0;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid #2a3450;
+  background: #090f1e;
+  color: var(--text);
+  padding: 0 8px;
+  font: 600 0.74rem 'Montserrat', sans-serif;
+  outline: none;
+}
+
+.ai-meal-add-btn {
+  flex: 1 1 auto;
+  height: 34px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #f1da76 0%, #b08b18 100%);
+  color: #070912;
+  font: 800 0.72rem 'Montserrat', sans-serif;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.ai-meal-add-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ai-meal-added-badge {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 220, 160, 0.4);
+  background: rgba(34, 120, 76, 0.22);
+  color: #b9f6d2;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
 .ai-typing {
   color: var(--accent);
   font-style: italic;

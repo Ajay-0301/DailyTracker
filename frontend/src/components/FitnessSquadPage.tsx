@@ -97,7 +97,14 @@ export default function FitnessSquadPage({
     const intervalId = window.setInterval(() => {
       void refreshSquads(false);
     }, 5000);
-    return () => window.clearInterval(intervalId);
+    const onSquadUpdated = () => {
+      void refreshSquads(false);
+    };
+    window.addEventListener('dailytracker:squad-updated', onSquadUpdated);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('dailytracker:squad-updated', onSquadUpdated);
+    };
   }, []);
 
   useEffect(() => {

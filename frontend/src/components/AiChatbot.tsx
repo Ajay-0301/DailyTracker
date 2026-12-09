@@ -1,7 +1,8 @@
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
-import { aiApi } from '../api/client';
-import type { AiChatMessage } from '../types/tracker';
+import { aiApi, squadsApi } from '../api/client';
+import type { AiChatMessage, FitnessGroup } from '../types/tracker';
 import { compressProofImage } from '../utils/squadStorage';
+import { getTodayKey } from '../utils/trackerStorage';
 
 interface AiChatbotProps {
   open: boolean;
@@ -44,12 +45,29 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
   const [error, setError] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [groups, setGroups] = useState<FitnessGroup[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState('');
+  const [addingMealMsgId, setAddingMealMsgId] = useState<string | null>(null);
+  const [addedMeals, setAddedMeals] = useState<Record<string, string>>({});
 
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraCaptureRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    squadsApi
+      .list()
+      .then((res) => {
+        setGroups(res.groups);
+        setSelectedGroupId((prev) => prev || res.groups[0]?.id || '');
+      })
+      .catch(() => {
+        // Ignore silent channel fetch failures until user clicks Add to Meal
+      });
+  }, [open]);
 
   useEffect(() => {
     if (!open || loaded) return;
@@ -164,6 +182,53 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
     setImageDataUrl(canvas.toDataURL('image/jpeg', 0.82));
     setCameraOpen(false);
     stopCameraStream();
+  }
+
+  function findPrecedingUserPhoto(index: number): string | undefined {
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const candidate = messages[i];
+      if (candidate.role === 'user') {
+        return candidate.imageDataUrl;
+      }
+    }
+    return undefined;
+  }
+
+  async function handleAddMealToDay(msg: AiChatMessage, index: number) {
+    const meal = msg.mealSuggestion;
+    if (!meal || addingMealMsgId) return;
+
+    setError('');
+    setAddingMealMsgId(msg.id);
+    try {
+      let targetGroup = groups.find((g) => g.id === selectedGroupId) ?? groups[0];
+      if (!targetGroup) {
+        const created = await squadsApi.create('My Fitness Log');
+        targetGroup = created.group;
+        setGroups([targetGroup]);
+        setSelectedGroupId(targetGroup.id);
+      }
+
+      const photoDataUrl = findPrecedingUserPhoto(index);
+      await squadsApi.createPost(targetGroup.id, {
+        type: 'meal',
+        title: meal.title,
+        details: meal.details || '',
+        calories: meal.calories,
+        proteinG: meal.proteinG,
+        carbsG: meal.carbsG,
+        fatG: meal.fatG,
+        date: getTodayKey(),
+        photoDataUrl,
+      });
+
+      setAddedMeals((prev) => ({ ...prev, [msg.id]: targetGroup.name }));
+      window.dispatchEvent(new CustomEvent('dailytracker:squad-updated'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add meal to today.');
+    } finally {
+      setAddingMealMsgId(null);
+    }
   }
 
   async function handleImagePick(event: ChangeEvent<HTMLInputElement>) {
@@ -288,7 +353,7 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                 </div>
               </div>
             ) : (
-              messages.map((msg) => (
+              messages.map((msg, index) => (
                 <div
                   key={msg.id}
                   className={msg.role === 'user' ? 'ai-msg ai-msg-user' : 'ai-msg ai-msg-bot'}
@@ -301,6 +366,60 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                     <img src={msg.imageDataUrl} alt="Uploaded food or gym photo" className="ai-msg-img" />
                   ) : null}
                   <p className="ai-msg-text">{msg.text}</p>
+                  {msg.role === 'assistant' && msg.mealSuggestion ? (
+                    <div className="ai-meal-action-card">
+                      <div className="ai-meal-action-head">
+                        <strong>{msg.mealSuggestion.title}</strong>
+                      </div>
+                      <div className="macro-chips">
+                        {typeof msg.mealSuggestion.calories === 'number' ? (
+                          <span className="macro-chip macro-kcal">{msg.mealSuggestion.calories} kcal</span>
+                        ) : null}
+                        {typeof msg.mealSuggestion.proteinG === 'number' ? (
+                          <span className="macro-chip macro-protein">{msg.mealSuggestion.proteinG}g P</span>
+                        ) : null}
+                        {typeof msg.mealSuggestion.carbsG === 'number' ? (
+                          <span className="macro-chip">{msg.mealSuggestion.carbsG}g C</span>
+                        ) : null}
+                        {typeof msg.mealSuggestion.fatG === 'number' ? (
+                          <span className="macro-chip">{msg.mealSuggestion.fatG}g F</span>
+                        ) : null}
+                      </div>
+                      {addedMeals[msg.id] ? (
+                        <div className="ai-meal-added-badge">
+                          ✓ Added to Meal of the Day ({addedMeals[msg.id]})
+                        </div>
+                      ) : (
+                        <div className="ai-meal-controls">
+                          {groups.length > 1 ? (
+                            <select
+                              className="ai-meal-select"
+                              value={selectedGroupId || groups[0]?.id || ''}
+                              onChange={(event) => setSelectedGroupId(event.target.value)}
+                              aria-label="Select channel for meal log"
+                              disabled={addingMealMsgId === msg.id}
+                            >
+                              {groups.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="ai-meal-add-btn"
+                            disabled={addingMealMsgId === msg.id}
+                            onClick={() => void handleAddMealToDay(msg, index)}
+                          >
+                            {addingMealMsgId === msg.id
+                              ? 'Adding...'
+                              : '+ Add to Meal of the Day'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               ))
             )}

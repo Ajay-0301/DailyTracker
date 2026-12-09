@@ -2,7 +2,7 @@ import { GoogleGenAI, type Part } from '@google/genai';
 import { Router } from 'express';
 import { env } from '../config/env.js';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
-import { AiMessageModel, type IAiMessage } from '../models/AiMessage.js';
+import { AiMessageModel, type IAiMealSuggestion, type IAiMessage } from '../models/AiMessage.js';
 import { GoalModel } from '../models/Goal.js';
 import { TaskModel } from '../models/Task.js';
 import { UserModel } from '../models/User.js';
@@ -15,16 +15,67 @@ aiRouter.use(requireAuth);
 const genAi = env.geminiApiKey ? new GoogleGenAI({ apiKey: env.geminiApiKey }) : null;
 
 function serializeAiMessage(
-  doc: Pick<IAiMessage, '_id' | 'role' | 'text' | 'imageDataUrl' | 'createdAt'>,
+  doc: Pick<
+    IAiMessage,
+    '_id' | 'role' | 'text' | 'imageDataUrl' | 'mealSuggestion' | 'createdAt'
+  >,
 ) {
   const created = doc.createdAt instanceof Date ? doc.createdAt : new Date(doc.createdAt);
+  const ms = doc.mealSuggestion?.title ? doc.mealSuggestion : undefined;
   return {
     id: String(doc._id),
     role: doc.role,
     text: doc.text,
     imageDataUrl: doc.imageDataUrl,
+    mealSuggestion: ms
+      ? {
+          title: ms.title,
+          calories: typeof ms.calories === 'number' ? ms.calories : undefined,
+          proteinG: typeof ms.proteinG === 'number' ? ms.proteinG : undefined,
+          carbsG: typeof ms.carbsG === 'number' ? ms.carbsG : undefined,
+          fatG: typeof ms.fatG === 'number' ? ms.fatG : undefined,
+          details: ms.details || undefined,
+        }
+      : undefined,
     createdAt: created.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   };
+}
+
+function toRoundedNumber(val: unknown): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return undefined;
+  return Math.round(num * 10) / 10;
+}
+
+function extractMealSuggestion(rawReply: string): {
+  cleanText: string;
+  mealSuggestion?: IAiMealSuggestion;
+} {
+  const match = rawReply.match(/(?:```(?:json)?\s*)?MEAL_JSON:\s*(\{[\s\S]*?\})\s*(?:```)?/i);
+  if (!match) {
+    return { cleanText: rawReply.trim() };
+  }
+
+  const cleanText = rawReply.replace(match[0], '').trim();
+  try {
+    const parsed = JSON.parse(match[1]) as Record<string, unknown>;
+    const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+    if (!title) {
+      return { cleanText };
+    }
+    const mealSuggestion: IAiMealSuggestion = {
+      title,
+      calories: toRoundedNumber(parsed.calories),
+      proteinG: toRoundedNumber(parsed.proteinG),
+      carbsG: toRoundedNumber(parsed.carbsG),
+      fatG: toRoundedNumber(parsed.fatG),
+      details: typeof parsed.details === 'string' ? parsed.details.trim() || undefined : undefined,
+    };
+    return { cleanText, mealSuggestion };
+  } catch {
+    return { cleanText };
+  }
 }
 
 function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
@@ -104,7 +155,8 @@ aiRouter.post('/chat', async (req: AuthenticatedRequest, res, next) => {
       `1) Identify the visible foods and estimated portions.`,
       `2) Give a clear breakdown with Estimated Calories (kcal), Protein (g), Carbs (g), and Fat (g) — noting it is a visual estimate.`,
       `3) Offer one practical tip (e.g., protein/hydration pairing).`,
-      `When the user uploads a WORKOUT/GYM image, identify the exercise/equipment and give concise form or routine tips.`,
+      `4) On the very last line of your reply (with NO code fences), append exactly: MEAL_JSON:{"title":"concise meal name","calories":number,"proteinG":number,"carbsG":number,"fatG":number,"details":"short ingredients summary"}`,
+      `When the user uploads a WORKOUT/GYM image (not food), identify the exercise/equipment and give concise form or routine tips without MEAL_JSON.`,
     ].join('\n');
 
     const historyParts = [...recentHistory]
@@ -142,13 +194,17 @@ aiRouter.post('/chat', async (req: AuthenticatedRequest, res, next) => {
       },
     });
 
-    const replyText =
+    const rawReply =
       response.text?.trim() || 'I processed your request, but could not generate a text response.';
+    const { cleanText, mealSuggestion } = parsedImage
+      ? extractMealSuggestion(rawReply)
+      : { cleanText: rawReply, mealSuggestion: undefined };
 
     const savedAssistantMsg = await AiMessageModel.create({
       userId: user.id,
       role: 'assistant',
-      text: replyText,
+      text: cleanText || rawReply,
+      mealSuggestion,
     });
 
     res.status(201).json({
