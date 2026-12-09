@@ -49,6 +49,9 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
   const [selectedGroupId, setSelectedGroupId] = useState('');
   const [addingMealMsgId, setAddingMealMsgId] = useState<string | null>(null);
   const [addedMeals, setAddedMeals] = useState<Record<string, string>>({});
+  const [mealDrafts, setMealDrafts] = useState<
+    Record<string, { title: string; calories: string; proteinG: string; carbsG: string; fatG: string }>
+  >({});
 
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -200,12 +203,14 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
     const prevPhoto = findPrecedingUserPhoto(index);
     if (!prevPhoto) return undefined;
 
+    const normalized = msg.text.replace(/(\d),(\d{3})\b/g, '$1$2');
     const calMatch =
-      msg.text.match(/(?:calories?|kcal)\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)/i) ??
-      msg.text.match(/(\d+(?:\.\d+)?)\s*(?:-\s*\d+(?:\.\d+)?)?\s*kcal\b/i);
-    const proteinMatch = msg.text.match(/protein\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
-    const carbsMatch = msg.text.match(/carb(?:ohydrate)?s?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
-    const fatMatch = msg.text.match(/fats?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+      normalized.match(/(?:calories?|kcal)\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)/i) ??
+      normalized.match(/(\d+(?:\.\d+)?)\s*(?:-\s*\d+(?:\.\d+)?)?\s*kcal\b/i) ??
+      normalized.match(/(\d+(?:\.\d+)?)\s*(?:to|-|–)\s*\d+(?:\.\d+)?\s*calories?\b/i);
+    const proteinMatch = normalized.match(/protein\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+    const carbsMatch = normalized.match(/carb(?:ohydrate)?s?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+    const fatMatch = normalized.match(/fats?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
     if (!calMatch && !proteinMatch) return undefined;
 
     const firstLine = msg.text
@@ -222,9 +227,46 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
     };
   }
 
+  function getMealDraft(msgId: string, meal: AiMealSuggestion) {
+    return (
+      mealDrafts[msgId] ?? {
+        title: meal.title,
+        calories: typeof meal.calories === 'number' ? String(meal.calories) : '',
+        proteinG: typeof meal.proteinG === 'number' ? String(meal.proteinG) : '',
+        carbsG: typeof meal.carbsG === 'number' ? String(meal.carbsG) : '',
+        fatG: typeof meal.fatG === 'number' ? String(meal.fatG) : '',
+      }
+    );
+  }
+
+  function updateMealDraft(
+    msgId: string,
+    meal: AiMealSuggestion,
+    field: 'title' | 'calories' | 'proteinG' | 'carbsG' | 'fatG',
+    value: string,
+  ) {
+    setMealDrafts((prev) => ({
+      ...prev,
+      [msgId]: {
+        ...getMealDraft(msgId, meal),
+        [field]: value,
+      },
+    }));
+  }
+
+  function parseDraftNum(raw: string): number | undefined {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 10) / 10 : undefined;
+  }
+
   async function handleAddMealToDay(msg: AiChatMessage, index: number) {
     const meal = resolveMealSuggestion(msg, index);
     if (!meal || addingMealMsgId) return;
+
+    const draft = getMealDraft(msg.id, meal);
+    const title = draft.title.trim() || meal.title;
 
     setError('');
     setAddingMealMsgId(msg.id);
@@ -240,12 +282,12 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
       const photoDataUrl = findPrecedingUserPhoto(index);
       await squadsApi.createPost(targetGroup.id, {
         type: 'meal',
-        title: meal.title,
+        title,
         details: meal.details || '',
-        calories: meal.calories,
-        proteinG: meal.proteinG,
-        carbsG: meal.carbsG,
-        fatG: meal.fatG,
+        calories: parseDraftNum(draft.calories),
+        proteinG: parseDraftNum(draft.proteinG),
+        carbsG: parseDraftNum(draft.carbsG),
+        fatG: parseDraftNum(draft.fatG),
         date: getTodayKey(),
         photoDataUrl,
       });
@@ -396,26 +438,82 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                     <img src={msg.imageDataUrl} alt="Uploaded food or gym photo" className="ai-msg-img" />
                   ) : null}
                   <p className="ai-msg-text">{msg.text}</p>
-                  {msg.role === 'assistant' && resolvedMeal ? (
+                  {msg.role === 'assistant' && resolvedMeal ? (() => {
+                    const draft = getMealDraft(msg.id, resolvedMeal);
+                    const isAdded = Boolean(addedMeals[msg.id]);
+                    const isBusy = addingMealMsgId === msg.id;
+                    return (
                     <div className="ai-meal-action-card">
-                      <div className="ai-meal-action-head">
-                        <strong>{resolvedMeal.title}</strong>
+                      <label className="ai-meal-field ai-meal-title-field">
+                        <span>Meal Name</span>
+                        <input
+                          type="text"
+                          value={draft.title}
+                          disabled={isAdded || isBusy}
+                          onChange={(event) =>
+                            updateMealDraft(msg.id, resolvedMeal, 'title', event.target.value)
+                          }
+                        />
+                      </label>
+                      <div className="ai-meal-edit-grid">
+                        <label className="ai-meal-field">
+                          <span>Calories</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="kcal"
+                            value={draft.calories}
+                            disabled={isAdded || isBusy}
+                            onChange={(event) =>
+                              updateMealDraft(msg.id, resolvedMeal, 'calories', event.target.value)
+                            }
+                          />
+                        </label>
+                        <label className="ai-meal-field">
+                          <span>Protein (g)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="g"
+                            value={draft.proteinG}
+                            disabled={isAdded || isBusy}
+                            onChange={(event) =>
+                              updateMealDraft(msg.id, resolvedMeal, 'proteinG', event.target.value)
+                            }
+                          />
+                        </label>
+                        <label className="ai-meal-field">
+                          <span>Carbs (g)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="g"
+                            value={draft.carbsG}
+                            disabled={isAdded || isBusy}
+                            onChange={(event) =>
+                              updateMealDraft(msg.id, resolvedMeal, 'carbsG', event.target.value)
+                            }
+                          />
+                        </label>
+                        <label className="ai-meal-field">
+                          <span>Fat (g)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="g"
+                            value={draft.fatG}
+                            disabled={isAdded || isBusy}
+                            onChange={(event) =>
+                              updateMealDraft(msg.id, resolvedMeal, 'fatG', event.target.value)
+                            }
+                          />
+                        </label>
                       </div>
-                      <div className="macro-chips">
-                        {typeof resolvedMeal.calories === 'number' ? (
-                          <span className="macro-chip macro-kcal">{resolvedMeal.calories} kcal</span>
-                        ) : null}
-                        {typeof resolvedMeal.proteinG === 'number' ? (
-                          <span className="macro-chip macro-protein">{resolvedMeal.proteinG}g P</span>
-                        ) : null}
-                        {typeof resolvedMeal.carbsG === 'number' ? (
-                          <span className="macro-chip">{resolvedMeal.carbsG}g C</span>
-                        ) : null}
-                        {typeof resolvedMeal.fatG === 'number' ? (
-                          <span className="macro-chip">{resolvedMeal.fatG}g F</span>
-                        ) : null}
-                      </div>
-                      {addedMeals[msg.id] ? (
+                      {isAdded ? (
                         <div className="ai-meal-added-badge">
                           ✓ Added to Meal of the Day ({addedMeals[msg.id]})
                         </div>
@@ -427,7 +525,7 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                               value={selectedGroupId || groups[0]?.id || ''}
                               onChange={(event) => setSelectedGroupId(event.target.value)}
                               aria-label="Select channel for meal log"
-                              disabled={addingMealMsgId === msg.id}
+                              disabled={isBusy}
                             >
                               {groups.map((g) => (
                                 <option key={g.id} value={g.id}>
@@ -439,17 +537,16 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                           <button
                             type="button"
                             className="ai-meal-add-btn"
-                            disabled={addingMealMsgId === msg.id}
+                            disabled={isBusy}
                             onClick={() => void handleAddMealToDay(msg, index)}
                           >
-                            {addingMealMsgId === msg.id
-                              ? 'Adding...'
-                              : '+ Add to Meal of the Day'}
+                            {isBusy ? 'Adding...' : '+ Add to Meal of the Day'}
                           </button>
                         </div>
                       )}
                     </div>
-                  ) : null}
+                    );
+                  })() : null}
                 </div>
                 );
               })

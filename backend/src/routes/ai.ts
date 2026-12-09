@@ -46,7 +46,7 @@ function toRoundedNumber(val: unknown): number | undefined {
   if (typeof val === 'number') {
     return Number.isFinite(val) && val >= 0 ? Math.round(val * 10) / 10 : undefined;
   }
-  const match = String(val).match(/(\d+(?:\.\d+)?)/);
+  const match = String(val).replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
   if (!match) return undefined;
   const num = Number(match[1]);
   if (!Number.isFinite(num) || num < 0) return undefined;
@@ -54,11 +54,13 @@ function toRoundedNumber(val: unknown): number | undefined {
 }
 
 function parseMealFromProse(text: string): IAiMealSuggestion | undefined {
-  const calMatch = text.match(/(?:calories?|kcal)\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)/i)
-    ?? text.match(/(\d+(?:\.\d+)?)\s*(?:-\s*\d+(?:\.\d+)?)?\s*kcal\b/i);
-  const proteinMatch = text.match(/protein\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
-  const carbsMatch = text.match(/carb(?:ohydrate)?s?\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
-  const fatMatch = text.match(/fats?\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+  const normalized = text.replace(/(\d),(\d{3})\b/g, '$1$2');
+  const calMatch = normalized.match(/(?:calories?|kcal)\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)/i)
+    ?? normalized.match(/(\d+(?:\.\d+)?)\s*(?:-\s*\d+(?:\.\d+)?)?\s*kcal\b/i)
+    ?? normalized.match(/(\d+(?:\.\d+)?)\s*(?:to|-|–)\s*\d+(?:\.\d+)?\s*calories?\b/i);
+  const proteinMatch = normalized.match(/protein\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+  const carbsMatch = normalized.match(/carb(?:ohydrate)?s?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+  const fatMatch = normalized.match(/fats?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
 
   if (!calMatch && !proteinMatch) return undefined;
 

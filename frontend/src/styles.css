@@ -3896,9 +3896,45 @@ a {
   gap: 8px;
 }
 
-.ai-meal-action-head strong {
-  font-size: 0.82rem;
-  color: var(--accent);
+.ai-meal-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ai-meal-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ai-meal-field span {
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.ai-meal-field input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid #2a3450;
+  background: #090f1e;
+  color: var(--text);
+  padding: 0 8px;
+  font: 600 0.78rem 'Montserrat', sans-serif;
+  outline: none;
+}
+
+.ai-meal-field input:focus {
+  border-color: rgba(227, 200, 78, 0.65);
+}
+
+.ai-meal-field input:disabled {
+  opacity: 0.7;
 }
 
 .ai-meal-controls {
