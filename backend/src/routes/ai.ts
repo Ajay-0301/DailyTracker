@@ -43,18 +43,48 @@ function serializeAiMessage(
 
 function toRoundedNumber(val: unknown): number | undefined {
   if (val === null || val === undefined || val === '') return undefined;
-  const num = Number(val);
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val >= 0 ? Math.round(val * 10) / 10 : undefined;
+  }
+  const match = String(val).match(/(\d+(?:\.\d+)?)/);
+  if (!match) return undefined;
+  const num = Number(match[1]);
   if (!Number.isFinite(num) || num < 0) return undefined;
   return Math.round(num * 10) / 10;
+}
+
+function parseMealFromProse(text: string): IAiMealSuggestion | undefined {
+  const calMatch = text.match(/(?:calories?|kcal)\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)/i)
+    ?? text.match(/(\d+(?:\.\d+)?)\s*(?:-\s*\d+(?:\.\d+)?)?\s*kcal\b/i);
+  const proteinMatch = text.match(/protein\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+  const carbsMatch = text.match(/carb(?:ohydrate)?s?\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+  const fatMatch = text.match(/fats?\s*[:\-–~]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+
+  if (!calMatch && !proteinMatch) return undefined;
+
+  const firstLine = text
+    .split('\n')
+    .map((line) => line.replace(/[*#`>-]/g, '').trim())
+    .find((line) => line.length >= 3 && !/^(here|sure|based on|estimated)/i.test(line));
+  const title = (firstLine || 'Analyzed Meal').slice(0, 60);
+
+  return {
+    title,
+    calories: calMatch ? toRoundedNumber(calMatch[1]) : undefined,
+    proteinG: proteinMatch ? toRoundedNumber(proteinMatch[1]) : undefined,
+    carbsG: carbsMatch ? toRoundedNumber(carbsMatch[1]) : undefined,
+    fatG: fatMatch ? toRoundedNumber(fatMatch[1]) : undefined,
+  };
 }
 
 function extractMealSuggestion(rawReply: string): {
   cleanText: string;
   mealSuggestion?: IAiMealSuggestion;
 } {
-  const match = rawReply.match(/(?:```(?:json)?\s*)?MEAL_JSON:\s*(\{[\s\S]*?\})\s*(?:```)?/i);
+  const match = rawReply.match(/(?:```(?:json)?\s*)?\*{0,2}MEAL_JSON\*{0,2}\s*[:=]\s*(\{[\s\S]*?\})\s*(?:```)?/i);
   if (!match) {
-    return { cleanText: rawReply.trim() };
+    const cleanText = rawReply.trim();
+    return { cleanText, mealSuggestion: parseMealFromProse(cleanText) };
   }
 
   const cleanText = rawReply.replace(match[0], '').trim();
@@ -62,7 +92,7 @@ function extractMealSuggestion(rawReply: string): {
     const parsed = JSON.parse(match[1]) as Record<string, unknown>;
     const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
     if (!title) {
-      return { cleanText };
+      return { cleanText, mealSuggestion: parseMealFromProse(cleanText) };
     }
     const mealSuggestion: IAiMealSuggestion = {
       title,
@@ -74,7 +104,7 @@ function extractMealSuggestion(rawReply: string): {
     };
     return { cleanText, mealSuggestion };
   } catch {
-    return { cleanText };
+    return { cleanText, mealSuggestion: parseMealFromProse(cleanText) };
   }
 }
 
@@ -165,9 +195,12 @@ aiRouter.post('/chat', async (req: AuthenticatedRequest, res, next) => {
       .join('\n');
 
     const userPrompt = rawText || 'Please analyze this image and estimate calories and macros if it is food.';
+    const imageSuffix = parsedImage
+      ? '\n\nIf this image contains food or a drink, end your response with a single raw line:\nMEAL_JSON:{"title":"Meal name","calories":0,"proteinG":0,"carbsG":0,"fatG":0,"details":"short ingredients summary"}'
+      : '';
     const fullTextPrompt = historyParts
-      ? `Recent conversation:\n${historyParts}\n\nCurrent user message: ${userPrompt}`
-      : userPrompt;
+      ? `Recent conversation:\n${historyParts}\n\nCurrent user message: ${userPrompt}${imageSuffix}`
+      : `${userPrompt}${imageSuffix}`;
 
     const parts: Part[] = [{ text: fullTextPrompt }];
     if (parsedImage) {

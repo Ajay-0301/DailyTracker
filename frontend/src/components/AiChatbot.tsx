@@ -1,6 +1,6 @@
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 import { aiApi, squadsApi } from '../api/client';
-import type { AiChatMessage, FitnessGroup } from '../types/tracker';
+import type { AiChatMessage, AiMealSuggestion, FitnessGroup } from '../types/tracker';
 import { compressProofImage } from '../utils/squadStorage';
 import { getTodayKey } from '../utils/trackerStorage';
 
@@ -194,8 +194,36 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
     return undefined;
   }
 
+  function resolveMealSuggestion(msg: AiChatMessage, index: number): AiMealSuggestion | undefined {
+    if (msg.mealSuggestion?.title) return msg.mealSuggestion;
+    if (msg.role !== 'assistant') return undefined;
+    const prevPhoto = findPrecedingUserPhoto(index);
+    if (!prevPhoto) return undefined;
+
+    const calMatch =
+      msg.text.match(/(?:calories?|kcal)\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)/i) ??
+      msg.text.match(/(\d+(?:\.\d+)?)\s*(?:-\s*\d+(?:\.\d+)?)?\s*kcal\b/i);
+    const proteinMatch = msg.text.match(/protein\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+    const carbsMatch = msg.text.match(/carb(?:ohydrate)?s?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+    const fatMatch = msg.text.match(/fats?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
+    if (!calMatch && !proteinMatch) return undefined;
+
+    const firstLine = msg.text
+      .split('\n')
+      .map((line) => line.replace(/[*#`>-]/g, '').trim())
+      .find((line) => line.length >= 3 && !/^(here|sure|based on|estimated)/i.test(line));
+
+    return {
+      title: (firstLine || 'Analyzed Meal').slice(0, 60),
+      calories: calMatch ? Number(calMatch[1]) : undefined,
+      proteinG: proteinMatch ? Number(proteinMatch[1]) : undefined,
+      carbsG: carbsMatch ? Number(carbsMatch[1]) : undefined,
+      fatG: fatMatch ? Number(fatMatch[1]) : undefined,
+    };
+  }
+
   async function handleAddMealToDay(msg: AiChatMessage, index: number) {
-    const meal = msg.mealSuggestion;
+    const meal = resolveMealSuggestion(msg, index);
     if (!meal || addingMealMsgId) return;
 
     setError('');
@@ -353,7 +381,9 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                 </div>
               </div>
             ) : (
-              messages.map((msg, index) => (
+              messages.map((msg, index) => {
+                const resolvedMeal = resolveMealSuggestion(msg, index);
+                return (
                 <div
                   key={msg.id}
                   className={msg.role === 'user' ? 'ai-msg ai-msg-user' : 'ai-msg ai-msg-bot'}
@@ -366,23 +396,23 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                     <img src={msg.imageDataUrl} alt="Uploaded food or gym photo" className="ai-msg-img" />
                   ) : null}
                   <p className="ai-msg-text">{msg.text}</p>
-                  {msg.role === 'assistant' && msg.mealSuggestion ? (
+                  {msg.role === 'assistant' && resolvedMeal ? (
                     <div className="ai-meal-action-card">
                       <div className="ai-meal-action-head">
-                        <strong>{msg.mealSuggestion.title}</strong>
+                        <strong>{resolvedMeal.title}</strong>
                       </div>
                       <div className="macro-chips">
-                        {typeof msg.mealSuggestion.calories === 'number' ? (
-                          <span className="macro-chip macro-kcal">{msg.mealSuggestion.calories} kcal</span>
+                        {typeof resolvedMeal.calories === 'number' ? (
+                          <span className="macro-chip macro-kcal">{resolvedMeal.calories} kcal</span>
                         ) : null}
-                        {typeof msg.mealSuggestion.proteinG === 'number' ? (
-                          <span className="macro-chip macro-protein">{msg.mealSuggestion.proteinG}g P</span>
+                        {typeof resolvedMeal.proteinG === 'number' ? (
+                          <span className="macro-chip macro-protein">{resolvedMeal.proteinG}g P</span>
                         ) : null}
-                        {typeof msg.mealSuggestion.carbsG === 'number' ? (
-                          <span className="macro-chip">{msg.mealSuggestion.carbsG}g C</span>
+                        {typeof resolvedMeal.carbsG === 'number' ? (
+                          <span className="macro-chip">{resolvedMeal.carbsG}g C</span>
                         ) : null}
-                        {typeof msg.mealSuggestion.fatG === 'number' ? (
-                          <span className="macro-chip">{msg.mealSuggestion.fatG}g F</span>
+                        {typeof resolvedMeal.fatG === 'number' ? (
+                          <span className="macro-chip">{resolvedMeal.fatG}g F</span>
                         ) : null}
                       </div>
                       {addedMeals[msg.id] ? (
@@ -421,7 +451,8 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
                     </div>
                   ) : null}
                 </div>
-              ))
+                );
+              })
             )}
 
             {sending ? (
