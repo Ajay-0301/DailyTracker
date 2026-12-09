@@ -213,13 +213,42 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
     const fatMatch = normalized.match(/fats?\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)\s*g?/i);
     if (!calMatch && !proteinMatch) return undefined;
 
-    const firstLine = msg.text
-      .split('\n')
-      .map((line) => line.replace(/[*#`>-]/g, '').trim())
-      .find((line) => line.length >= 3 && !/^(here|sure|based on|estimated)/i.test(line));
+    const cleaned = msg.text.replace(/[*#`]/g, '');
+    const labelMatch = cleaned.match(
+      /(?:^|\n)\s*(?:\d+[.)]\s*|[-•]\s*)?(?:meal|food|dish|item|identified foods?(?:\s*&\s*portions?)?)\s*[:\-–]\s*([^\n.;]+)/i,
+    );
+    let candidate = labelMatch ? labelMatch[1] : '';
+    if (!candidate) {
+      const phraseMatch = cleaned.match(
+        /(?:image shows|photo shows|picture shows|looks like|appears to be|this is)\s+(?:a\s+|an\s+|the\s+)?([^\n.,;]+)/i,
+      );
+      if (phraseMatch) candidate = phraseMatch[1];
+    }
+    if (!candidate) {
+      candidate =
+        cleaned
+          .split('\n')
+          .map((line) => line.replace(/^\s*(?:\d+[.)]\s*|[-•>]\s*)/, '').trim())
+          .find(
+            (line) =>
+              line.length >= 3 &&
+              !/^(here|sure|based on|estimated|note|tip|calories|protein|carbs|fat|total|visual)/i.test(
+                line,
+              ),
+          ) || '';
+    }
+    candidate = candidate
+      .replace(/^(?:a|an|the)\s+/i, '')
+      .replace(/\([^)]*\)/g, '')
+      .split(/[.,;:|]/)[0]
+      .trim();
+    const shortTitle = candidate.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 48).trim();
+    const title = shortTitle
+      ? shortTitle.charAt(0).toUpperCase() + shortTitle.slice(1)
+      : 'Analyzed Meal';
 
     return {
-      title: (firstLine || 'Analyzed Meal').slice(0, 60),
+      title,
       calories: calMatch ? Number(calMatch[1]) : undefined,
       proteinG: proteinMatch ? Number(proteinMatch[1]) : undefined,
       carbsG: carbsMatch ? Number(carbsMatch[1]) : undefined,

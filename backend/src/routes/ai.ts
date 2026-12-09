@@ -53,6 +53,50 @@ function toRoundedNumber(val: unknown): number | undefined {
   return Math.round(num * 10) / 10;
 }
 
+function extractCleanMealTitle(raw: string): string {
+  const cleaned = raw.replace(/[*#`]/g, '');
+
+  // 1) Prefer explicit label like "Food: ..." or "Identified Foods: ..."
+  const labelMatch = cleaned.match(
+    /(?:^|\n)\s*(?:\d+[.)]\s*|[-•]\s*)?(?:meal|food|dish|item|identified foods?(?:\s*&\s*portions?)?)\s*[:\-–]\s*([^\n.;]+)/i,
+  );
+  let candidate = labelMatch ? labelMatch[1] : '';
+
+  // 2) Or phrase like "This image shows a plate of ..." / "Looks like ..."
+  if (!candidate) {
+    const phraseMatch = cleaned.match(
+      /(?:image shows|photo shows|picture shows|looks like|appears to be|this is)\s+(?:a\s+|an\s+|the\s+)?([^\n.,;]+)/i,
+    );
+    if (phraseMatch) candidate = phraseMatch[1];
+  }
+
+  // 3) Fallback to first non-conversational short line
+  if (!candidate) {
+    candidate =
+      cleaned
+        .split('\n')
+        .map((line) => line.replace(/^\s*(?:\d+[.)]\s*|[-•>]\s*)/, '').trim())
+        .find(
+          (line) =>
+            line.length >= 3 &&
+            !/^(here|sure|based on|estimated|note|tip|calories|protein|carbs|fat|total|visual)/i.test(
+              line,
+            ),
+        ) || '';
+  }
+
+  candidate = candidate
+    .replace(/^(?:a|an|the)\s+/i, '')
+    .replace(/\([^)]*\)/g, '')
+    .split(/[.,;:|]/)[0]
+    .trim();
+
+  const words = candidate.split(/\s+/).filter(Boolean).slice(0, 6);
+  const finalTitle = words.join(' ').slice(0, 48).trim();
+  if (!finalTitle || finalTitle.length < 2) return 'Analyzed Meal';
+  return finalTitle.charAt(0).toUpperCase() + finalTitle.slice(1);
+}
+
 function parseMealFromProse(text: string): IAiMealSuggestion | undefined {
   const normalized = text.replace(/(\d),(\d{3})\b/g, '$1$2');
   const calMatch = normalized.match(/(?:calories?|kcal)\s*[:\-–~*]*\s*~?\s*(\d+(?:\.\d+)?)/i)
@@ -64,14 +108,8 @@ function parseMealFromProse(text: string): IAiMealSuggestion | undefined {
 
   if (!calMatch && !proteinMatch) return undefined;
 
-  const firstLine = text
-    .split('\n')
-    .map((line) => line.replace(/[*#`>-]/g, '').trim())
-    .find((line) => line.length >= 3 && !/^(here|sure|based on|estimated)/i.test(line));
-  const title = (firstLine || 'Analyzed Meal').slice(0, 60);
-
   return {
-    title,
+    title: extractCleanMealTitle(text),
     calories: calMatch ? toRoundedNumber(calMatch[1]) : undefined,
     proteinG: proteinMatch ? toRoundedNumber(proteinMatch[1]) : undefined,
     carbsG: carbsMatch ? toRoundedNumber(carbsMatch[1]) : undefined,
@@ -187,7 +225,7 @@ aiRouter.post('/chat', async (req: AuthenticatedRequest, res, next) => {
       `1) Identify the visible foods and estimated portions.`,
       `2) Give a clear breakdown with Estimated Calories (kcal), Protein (g), Carbs (g), and Fat (g) — noting it is a visual estimate.`,
       `3) Offer one practical tip (e.g., protein/hydration pairing).`,
-      `4) On the very last line of your reply (with NO code fences), append exactly: MEAL_JSON:{"title":"concise meal name","calories":number,"proteinG":number,"carbsG":number,"fatG":number,"details":"short ingredients summary"}`,
+      `4) On the very last line of your reply (with NO code fences), append exactly: MEAL_JSON:{"title":"2-5 word food name only","calories":number,"proteinG":number,"carbsG":number,"fatG":number,"details":"short ingredients summary"} (where "title" is ONLY the food/meal name like "Glazed Donuts" or "Chicken Rice Bowl", never a full sentence).`,
       `When the user uploads a WORKOUT/GYM image (not food), identify the exercise/equipment and give concise form or routine tips without MEAL_JSON.`,
     ].join('\n');
 
@@ -198,7 +236,7 @@ aiRouter.post('/chat', async (req: AuthenticatedRequest, res, next) => {
 
     const userPrompt = rawText || 'Please analyze this image and estimate calories and macros if it is food.';
     const imageSuffix = parsedImage
-      ? '\n\nIf this image contains food or a drink, end your response with a single raw line:\nMEAL_JSON:{"title":"Meal name","calories":0,"proteinG":0,"carbsG":0,"fatG":0,"details":"short ingredients summary"}'
+      ? '\n\nIf this image contains food or a drink, end your response with a single raw line:\nMEAL_JSON:{"title":"Short food name only","calories":0,"proteinG":0,"carbsG":0,"fatG":0,"details":"short ingredients summary"}'
       : '';
     const fullTextPrompt = historyParts
       ? `Recent conversation:\n${historyParts}\n\nCurrent user message: ${userPrompt}${imageSuffix}`
