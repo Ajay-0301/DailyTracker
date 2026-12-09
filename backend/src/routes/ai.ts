@@ -56,7 +56,18 @@ function toRoundedNumber(val: unknown): number | undefined {
 function extractCleanMealTitle(raw: string): string {
   const cleaned = raw.replace(/[*#`]/g, '');
 
-  // 1) Prefer explicit label like "Food: ..." or "Identified Foods: ..."
+  // 0) Highest priority: explicit "Estimated Meal Name: ..." or "Meal Name: ..."
+  const explicitNameMatch = cleaned.match(
+    /(?:^|\n)\s*(?:\d+[.)]\s*|[-•]\s*)?(?:estimated\s+)?meal\s+name\s*[:\-–]\s*([^\n]+)/i,
+  );
+  if (explicitNameMatch) {
+    const direct = explicitNameMatch[1].replace(/\([^)]*\)/g, '').split(/[.,;|]/)[0].trim();
+    if (direct.length >= 2) {
+      return direct.slice(0, 48);
+    }
+  }
+
+  // 1) Next: explicit label like "Food: ..." or "Identified Foods: ..."
   const labelMatch = cleaned.match(
     /(?:^|\n)\s*(?:\d+[.)]\s*|[-•]\s*)?(?:meal|food|dish|item|identified foods?(?:\s*&\s*portions?)?)\s*[:\-–]\s*([^\n.;]+)/i,
   );
@@ -222,10 +233,10 @@ aiRouter.post('/chat', async (req: AuthenticatedRequest, res, next) => {
       `- Water intake: ${waterIntakeMl} ml / ${waterGoalMl} ml goal.`,
       `- Active goals: ${goals.length > 0 ? goals.map((g) => `${g.title} (${g.horizon}, ${g.progress}%)`).join('; ') : 'none'}.`,
       `When the user uploads a FOOD or MEAL image:`,
-      `1) Identify the visible foods and estimated portions.`,
-      `2) Give a clear breakdown with Estimated Calories (kcal), Protein (g), Carbs (g), and Fat (g) — noting it is a visual estimate.`,
+      `1) Start with a clean line: Estimated Meal Name: <short 2-5 word food name only, e.g. 6-Piece Glazed Donuts>.`,
+      `2) Give a clear breakdown with Estimated Calories (kcal), Estimated Protein (g), Estimated Carbs (g), and Estimated Fat (g) — noting it is a visual estimate.`,
       `3) Offer one practical tip (e.g., protein/hydration pairing).`,
-      `4) On the very last line of your reply (with NO code fences), append exactly: MEAL_JSON:{"title":"2-5 word food name only","calories":number,"proteinG":number,"carbsG":number,"fatG":number,"details":"short ingredients summary"} (where "title" is ONLY the food/meal name like "Glazed Donuts" or "Chicken Rice Bowl", never a full sentence).`,
+      `4) On the very last line of your reply (with NO code fences), append exactly: MEAL_JSON:{"title":"same short Estimated Meal Name","calories":number,"proteinG":number,"carbsG":number,"fatG":number,"details":"short ingredients summary"}.`,
       `When the user uploads a WORKOUT/GYM image (not food), identify the exercise/equipment and give concise form or routine tips without MEAL_JSON.`,
     ].join('\n');
 
@@ -236,7 +247,7 @@ aiRouter.post('/chat', async (req: AuthenticatedRequest, res, next) => {
 
     const userPrompt = rawText || 'Please analyze this image and estimate calories and macros if it is food.';
     const imageSuffix = parsedImage
-      ? '\n\nIf this image contains food or a drink, end your response with a single raw line:\nMEAL_JSON:{"title":"Short food name only","calories":0,"proteinG":0,"carbsG":0,"fatG":0,"details":"short ingredients summary"}'
+      ? '\n\nIf this image contains food or a drink, include "Estimated Meal Name: <short 2-5 word food name>" in your breakdown and end with a single raw line:\nMEAL_JSON:{"title":"Short food name only","calories":0,"proteinG":0,"carbsG":0,"fatG":0,"details":"short ingredients summary"}'
       : '';
     const fullTextPrompt = historyParts
       ? `Recent conversation:\n${historyParts}\n\nCurrent user message: ${userPrompt}${imageSuffix}`

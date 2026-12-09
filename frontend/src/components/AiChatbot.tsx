@@ -214,38 +214,48 @@ export default function AiChatbot({ open, onClose }: AiChatbotProps) {
     if (!calMatch && !proteinMatch) return undefined;
 
     const cleaned = msg.text.replace(/[*#`]/g, '');
-    const labelMatch = cleaned.match(
-      /(?:^|\n)\s*(?:\d+[.)]\s*|[-•]\s*)?(?:meal|food|dish|item|identified foods?(?:\s*&\s*portions?)?)\s*[:\-–]\s*([^\n.;]+)/i,
+    const explicitNameMatch = cleaned.match(
+      /(?:^|\n)\s*(?:\d+[.)]\s*|[-•]\s*)?(?:estimated\s+)?meal\s+name\s*[:\-–]\s*([^\n]+)/i,
     );
-    let candidate = labelMatch ? labelMatch[1] : '';
-    if (!candidate) {
-      const phraseMatch = cleaned.match(
-        /(?:image shows|photo shows|picture shows|looks like|appears to be|this is)\s+(?:a\s+|an\s+|the\s+)?([^\n.,;]+)/i,
+    let title = '';
+    if (explicitNameMatch) {
+      title = explicitNameMatch[1].replace(/\([^)]*\)/g, '').split(/[.,;|]/)[0].trim().slice(0, 48);
+    }
+
+    if (!title) {
+      const labelMatch = cleaned.match(
+        /(?:^|\n)\s*(?:\d+[.)]\s*|[-•]\s*)?(?:meal|food|dish|item|identified foods?(?:\s*&\s*portions?)?)\s*[:\-–]\s*([^\n.;]+)/i,
       );
-      if (phraseMatch) candidate = phraseMatch[1];
+      let candidate = labelMatch ? labelMatch[1] : '';
+      if (!candidate) {
+        const phraseMatch = cleaned.match(
+          /(?:image shows|photo shows|picture shows|looks like|appears to be|this is)\s+(?:a\s+|an\s+|the\s+)?([^\n.,;]+)/i,
+        );
+        if (phraseMatch) candidate = phraseMatch[1];
+      }
+      if (!candidate) {
+        candidate =
+          cleaned
+            .split('\n')
+            .map((line) => line.replace(/^\s*(?:\d+[.)]\s*|[-•>]\s*)/, '').trim())
+            .find(
+              (line) =>
+                line.length >= 3 &&
+                !/^(here|sure|based on|estimated|note|tip|calories|protein|carbs|fat|total|visual)/i.test(
+                  line,
+                ),
+            ) || '';
+      }
+      candidate = candidate
+        .replace(/^(?:a|an|the)\s+/i, '')
+        .replace(/\([^)]*\)/g, '')
+        .split(/[.,;:|]/)[0]
+        .trim();
+      const shortTitle = candidate.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 48).trim();
+      title = shortTitle
+        ? shortTitle.charAt(0).toUpperCase() + shortTitle.slice(1)
+        : 'Analyzed Meal';
     }
-    if (!candidate) {
-      candidate =
-        cleaned
-          .split('\n')
-          .map((line) => line.replace(/^\s*(?:\d+[.)]\s*|[-•>]\s*)/, '').trim())
-          .find(
-            (line) =>
-              line.length >= 3 &&
-              !/^(here|sure|based on|estimated|note|tip|calories|protein|carbs|fat|total|visual)/i.test(
-                line,
-              ),
-          ) || '';
-    }
-    candidate = candidate
-      .replace(/^(?:a|an|the)\s+/i, '')
-      .replace(/\([^)]*\)/g, '')
-      .split(/[.,;:|]/)[0]
-      .trim();
-    const shortTitle = candidate.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 48).trim();
-    const title = shortTitle
-      ? shortTitle.charAt(0).toUpperCase() + shortTitle.slice(1)
-      : 'Analyzed Meal';
 
     return {
       title,
